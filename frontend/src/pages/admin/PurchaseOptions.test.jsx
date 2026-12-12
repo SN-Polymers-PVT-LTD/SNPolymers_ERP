@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import PurchaseOptions from './PurchaseOptions';
@@ -76,6 +76,53 @@ describe('PurchaseOptions Page Contract', () => {
 
     await waitFor(() => {
       expect(screen.queryByRole('heading', { level: 1, name: /Purchase Options/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it('sends PUT /purchase-data/:id when renaming an option', async () => {
+    mockApiScenario(authApi, { scenario: 'populated', role: 'admin' });
+    authApi.put.mockResolvedValue({ data: { success: true } });
+
+    renderWithProviders(<PurchaseOptions />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Standard Cash Purchase')).toBeInTheDocument();
+    });
+
+    const editButtons = screen.getAllByRole('button', { name: /^Edit$/i });
+    await userEvent.click(editButtons[0]);
+
+    const input = await screen.findByDisplayValue('Standard Cash Purchase');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Updated Cash Purchase');
+
+    await userEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+    await waitFor(() => {
+      expect(authApi.put).toHaveBeenCalledWith('/purchase-data/po-1', {
+        name: 'Updated Cash Purchase'
+      });
+    });
+  });
+
+  it('sends PATCH /purchase-data/:id/status when toggling an option status', async () => {
+    mockApiScenario(authApi, { scenario: 'populated', role: 'admin' });
+    authApi.patch.mockResolvedValue({ data: { success: true } });
+
+    renderWithProviders(<PurchaseOptions />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Standard Cash Purchase')).toBeInTheDocument();
+    });
+
+    const table = screen.getByRole('table');
+    const statusButtons = within(table).getAllByRole('button', { name: /^Active$/i });
+    await userEvent.click(statusButtons[0]);
+
+    await waitFor(() => {
+      expect(authApi.patch).toHaveBeenCalledWith('/purchase-data/po-1/status', {
+        is_active: false
+      });
     });
   });
 });

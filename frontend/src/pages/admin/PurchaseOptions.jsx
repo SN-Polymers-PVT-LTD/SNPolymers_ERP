@@ -125,7 +125,7 @@ const PurchaseOptions = () => {
 
     setEditPurchaseSubmitting(true);
     try {
-      const response = await authApi.patch(`/purchase-data/${editingPurchase.id}`, {
+      const response = await authApi.put(`/purchase-data/${editingPurchase.id}`, {
         name: editPurchaseName.trim()
       });
 
@@ -146,7 +146,7 @@ const PurchaseOptions = () => {
     setError('');
     setSuccess('');
     try {
-      const response = await authApi.patch(`/purchase-data/${option.id}`, {
+      const response = await authApi.patch(`/purchase-data/${option.id}/status`, {
         is_active: !option.is_active
       });
 
