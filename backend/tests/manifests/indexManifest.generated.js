@@ -281,6 +281,14 @@ module.exports = {
       "table": "subcontractor_ledger",
       "definition": "CREATE INDEX idx_scl_relational_scope ON public.subcontractor_ledger USING btree (work_order_no, subcontractor_id, subcontract_work_id)"
     },
+    "idx_sdwe_wo_history": {
+      "table": "subcontract_daily_work_entries",
+      "definition": "CREATE INDEX idx_sdwe_wo_history ON public.subcontract_daily_work_entries USING btree (work_order_no, work_date DESC, updated_at DESC, id DESC)"
+    },
+    "idx_sdwe_wo_party_work_date": {
+      "table": "subcontract_daily_work_entries",
+      "definition": "CREATE INDEX idx_sdwe_wo_party_work_date ON public.subcontract_daily_work_entries USING btree (work_order_no, subcontractor_id, subcontract_work_id, work_date)"
+    },
     "idx_sessions_user_login": {
       "table": "sessions",
       "definition": "CREATE INDEX idx_sessions_user_login ON public.sessions USING btree (user_id, login_at DESC)"
@@ -493,6 +501,10 @@ module.exports = {
       "table": "payroll_statutory_states",
       "definition": "CREATE UNIQUE INDEX payroll_statutory_states_pkey ON public.payroll_statutory_states USING btree (id)"
     },
+    "subcontract_daily_work_entries_pkey": {
+      "table": "subcontract_daily_work_entries",
+      "definition": "CREATE UNIQUE INDEX subcontract_daily_work_entries_pkey ON public.subcontract_daily_work_entries USING btree (id)"
+    },
     "uq_pcei_generated_subcontract_work": {
       "table": "project_cost_estimate_items",
       "definition": "CREATE UNIQUE INDEX uq_pcei_generated_subcontract_work ON public.project_cost_estimate_items USING btree (estimate_id, subcontract_work_id) WHERE ((source_type)::text = 'SUBCONTRACT_ESTIMATE'::text)"
@@ -500,6 +512,10 @@ module.exports = {
     "uq_pse_one_live_estimate_per_wo": {
       "table": "project_subcontract_estimates",
       "definition": "CREATE UNIQUE INDEX uq_pse_one_live_estimate_per_wo ON public.project_subcontract_estimates USING btree (work_order_no) WHERE (estimate_status <> ALL (ARRAY['Rejected by ZO'::estimate_status_enum, 'Rejected by HO'::estimate_status_enum]))"
+    },
+    "uq_sdwe_wo_date_party_work": {
+      "table": "subcontract_daily_work_entries",
+      "definition": "CREATE UNIQUE INDEX uq_sdwe_wo_date_party_work ON public.subcontract_daily_work_entries USING btree (work_order_no, work_date, subcontractor_id, subcontract_work_id)"
     },
     "uq_serl_one_active_revision": {
       "table": "subcontract_estimate_revision_log",

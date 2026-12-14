@@ -1440,6 +1440,52 @@ module.exports = {
       ],
       "returns": "jsonb"
     },
+    "get_subcontract_daily_entry_scope": {
+      "args": [
+        {
+          "name": "p_work_order_no",
+          "type": "character varying"
+        },
+        {
+          "name": "p_work_date",
+          "type": "date"
+        }
+      ],
+      "returns": "jsonb"
+    },
+    "get_subcontract_daily_work_history": {
+      "args": [
+        {
+          "name": "p_work_order_no",
+          "type": "character varying"
+        },
+        {
+          "name": "p_date_from",
+          "type": "date DEFAULT NULL::date"
+        },
+        {
+          "name": "p_date_to",
+          "type": "date DEFAULT NULL::date"
+        },
+        {
+          "name": "p_subcontractor_id",
+          "type": "uuid DEFAULT NULL::uuid"
+        },
+        {
+          "name": "p_subcontract_work_id",
+          "type": "uuid DEFAULT NULL::uuid"
+        },
+        {
+          "name": "p_page",
+          "type": "integer DEFAULT 1"
+        },
+        {
+          "name": "p_limit",
+          "type": "integer DEFAULT 20"
+        }
+      ],
+      "returns": "jsonb"
+    },
     "get_subcontract_financial_consumption": {
       "args": [
         {
@@ -2309,6 +2355,35 @@ module.exports = {
         {
           "name": "p_actor_id",
           "type": "uuid"
+        }
+      ],
+      "returns": "jsonb"
+    },
+    "save_subcontract_daily_work_entries": {
+      "args": [
+        {
+          "name": "p_work_order_no",
+          "type": "character varying"
+        },
+        {
+          "name": "p_work_date",
+          "type": "date"
+        },
+        {
+          "name": "p_expected_cost_estimate_id",
+          "type": "uuid"
+        },
+        {
+          "name": "p_expected_cost_estimate_revision",
+          "type": "integer"
+        },
+        {
+          "name": "p_entries",
+          "type": "jsonb"
+        },
+        {
+          "name": "p_actor",
+          "type": "character varying"
         }
       ],
       "returns": "jsonb"

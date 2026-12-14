@@ -69,6 +69,8 @@
   "idx_requisitions_work_order",
   "idx_scb_relational_scope",
   "idx_scl_relational_scope",
+  "idx_sdwe_wo_history",
+  "idx_sdwe_wo_party_work_date",
   "idx_sessions_user_login",
   "idx_swm_active",
   "idx_swm_sub_head",
@@ -122,8 +124,10 @@
   "payroll_statutory_scope_bindings_scope_idx",
   "payroll_statutory_states_name_key_key",
   "payroll_statutory_states_pkey",
+  "subcontract_daily_work_entries_pkey",
   "uq_pcei_generated_subcontract_work",
   "uq_pse_one_live_estimate_per_wo",
+  "uq_sdwe_wo_date_party_work",
   "uq_serl_one_active_revision",
   "uq_subcontract_work_master_identity"
 ]
