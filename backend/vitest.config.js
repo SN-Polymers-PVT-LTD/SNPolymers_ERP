@@ -9,6 +9,7 @@ module.exports = defineConfig({
   test: {
     environment: 'node',
     pool: 'forks',
+    setupFiles: ['tests/helpers/mockTelegramTransport.js'],
     
     // Strict sequential execution to prevent DB collisions
     fileParallelism: false,
@@ -56,7 +57,7 @@ module.exports = defineConfig({
         ? (process.env.SUPABASE_TEST_DB_URI || process.env.DATABASE_URL)
         : localTarget.dbUri,
       TELEGRAM_MODE: 'disabled',
-      TELEGRAM_BOT_TOKEN: '',
+      TELEGRAM_BOT_TOKEN: '123456:vitest_fixture_token',
       GMAIL_USER: '',
       GMAIL_APP_PASSWORD: '',
       ADMIN_EMAIL: ''
