@@ -149,4 +149,96 @@ describe('DailyProgress URL State Hydration & Canonical Writes', () => {
       expect(loc).not.toContain('tab=directory');
     });
   });
+
+  it('renders subcontractor tab before WO ledger branch and keeps ledger-only queries inactive', async () => {
+    const requestedUrls = [];
+    mockApiScenario(authApi, {
+      scenario: 'populated',
+      role: 'je',
+      overrides: {
+        '/daily-progress/subcontractor/entry': (url) => {
+          requestedUrls.push(url);
+          return {
+            success: true,
+            entry: {
+              work_order_no: 'WO-101',
+              work_date: '2026-12-10',
+              project_status: 'Running',
+              has_active_break: false,
+              cost_estimate: { estimate_id: 'ce-1', estimate_revision: 1, estimate_status: 'Final Approved' },
+              latest_cost_estimate: { estimate_id: 'ce-1', estimate_revision: 1, estimate_status: 'Final Approved' },
+              can_write_scope: true,
+              can_write: true,
+              unavailable_reason: null,
+              unavailable_items: [],
+              rows: []
+            }
+          };
+        }
+      }
+    });
+
+    const originalGet = authApi.get;
+    authApi.get = vi.fn((url, config) => {
+      requestedUrls.push({ url, params: config?.params });
+      return originalGet(url, config);
+    });
+
+    renderPage(<DailyProgress />, {
+      role: 'je',
+      initialUrl: '/daily-progress?tab=subcontractor&wo=WO-101'
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Subcontractor Daily Work/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Daily Entry/i })).toBeInTheDocument();
+    });
+
+    // Must not render the Work Order Daily Report ledger sheet branch
+    expect(screen.queryByText(/Daily Work Progress Entry Sheet/i)).not.toBeInTheDocument();
+
+    // Ledger-only queries (scoped by work_order_no on /daily-progress and /activity-breaks) must stay inactive
+    const ledgerReportCall = requestedUrls.find(
+      (req) => typeof req === 'object' && req.url === '/daily-progress' && req.params?.work_order_no === 'WO-101'
+    );
+    const ledgerBreakCall = requestedUrls.find(
+      (req) => typeof req === 'object' && req.url === '/activity-breaks' && req.params?.work_order_no === 'WO-101'
+    );
+    expect(ledgerReportCall).toBeUndefined();
+    expect(ledgerBreakCall).toBeUndefined();
+  });
+
+  it.each(['Projects Directory', 'Overview Dashboard'])('opens %s from Subcontractor Daily Work without reopening the ledger', async (tab) => {
+    const { readLocation } = renderPage(<DailyProgress />, {
+      role: 'zo',
+      initialUrl: '/daily-progress?tab=subcontractor&wo=WO-101'
+    });
+
+    await userEvent.click(await screen.findByRole('button', { name: tab }));
+
+    expect(readLocation()).not.toContain('wo=');
+    expect(screen.getByRole('button', { name: tab })).toHaveClass('bg-white');
+    expect(screen.queryByText(/Daily Work Progress Entry Sheet/i)).not.toBeInTheDocument();
+  });
+
+  it('offers quick jump from open WO ledger into Subcontractor Daily Work carrying wo', async () => {
+    const { readLocation } = renderPage(<DailyProgress />, {
+      role: 'zo',
+      initialUrl: '/daily-progress?wo=WO-101'
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Daily Work Progress Entry Sheet/i)).toBeInTheDocument();
+    });
+
+    const jumpBtn = screen.getByRole('button', { name: /Subcontractor Daily Work/i });
+    await userEvent.click(jumpBtn);
+
+    await waitFor(() => {
+      const loc = readLocation();
+      expect(loc).toContain('tab=subcontractor');
+      expect(loc).toContain('wo=WO-101');
+      expect(screen.queryByText(/Daily Work Progress Entry Sheet/i)).not.toBeInTheDocument();
+    });
+  });
 });

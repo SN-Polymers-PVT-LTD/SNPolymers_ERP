@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useDailyProgressUrlState } from '../hooks/useDailyProgressUrlState';
 import { useAuth } from '../components/AuthContext';
@@ -24,6 +24,7 @@ import ActivityBreakStatusBadge from '../components/activityBreaks/ActivityBreak
 import NewBreakRequestModal from '../components/activityBreaks/NewBreakRequestModal';
 import BreakActionModal from '../components/activityBreaks/BreakActionModal';
 import ReopenActionModal from '../components/activityBreaks/ReopenActionModal';
+import SubcontractorProgressView from '../components/dailyProgress/subcontractor/SubcontractorProgressView';
 
 const STABLE_EMPTY_ARRAY = [];
 
@@ -36,7 +37,15 @@ const DailyProgress = () => {
     setCurrentTab,
     activeWONo,
     selectWO,
+    jumpToSubcontractorTab,
     clearWO,
+    workDate,
+    setWorkDate,
+    openSubcontractorEntryForDate,
+    subTab,
+    setSubTab,
+    subPage,
+    setSubPage,
     searchWO,
     setSearchWO,
     searchDept,
@@ -151,6 +160,28 @@ const DailyProgress = () => {
 
   const isJE = user?.role === 'je';
   const isAuthority = ['zo', 'ho', 'admin'].includes(user?.role);
+  const canReadSubcontract = ['je', 'zo', 'ho', 'admin'].includes(user?.role);
+  const isSubcontractorTab = currentTab === 'subcontractor' && canReadSubcontract;
+  const effectiveTab = isSubcontractorTab
+    ? 'subcontractor'
+    : currentTab === 'directory'
+      ? 'directory'
+      : 'dashboard';
+
+  const subcontractGuardRef = useRef({ guardTransition: null });
+  const registerSubcontractGuard = useCallback((_isDirtyFn, guardTransition) => {
+    subcontractGuardRef.current.guardTransition = guardTransition;
+  }, []);
+
+  const handleMainTabSwitch = useCallback((nextTab) => {
+    if (nextTab === currentTab) return;
+    if (isSubcontractorTab && nextTab !== 'subcontractor' && subcontractGuardRef.current.guardTransition) {
+      const label = nextTab === 'directory' ? 'switch to Projects Directory' : 'switch to Overview Dashboard';
+      subcontractGuardRef.current.guardTransition(label, () => setCurrentTab(nextTab));
+      return;
+    }
+    setCurrentTab(nextTab);
+  }, [currentTab, isSubcontractorTab, setCurrentTab]);
 
   const [streak, setStreak] = useState(0);
   const feedPageSize = 5;
@@ -188,7 +219,7 @@ const DailyProgress = () => {
   };
 
   // Fetch projects using React Query
-  const { data: projectsData } = useQuery({
+  const { data: projectsData, isLoading: loadingProjects } = useQuery({
     queryKey: ['projects'],
     queryFn: async () => {
       const res = await getProjects();
@@ -203,6 +234,7 @@ const DailyProgress = () => {
     const found = projects.find(p => p.work_order_no === activeWONo);
     return found || { work_order_no: activeWONo };
   }, [projects, activeWONo]);
+  const isLedgerView = Boolean(activeWO) && !isSubcontractorTab;
 
   // Fetch latest global progress reports using React Query
   const { data: allReportsData, isLoading: loadingAllReports, error: allReportsError } = useQuery({
@@ -230,11 +262,11 @@ const DailyProgress = () => {
       ]);
       return [...(pendingHo.data?.breaks ?? []), ...(reopen.data?.breaks ?? [])];
     },
-    enabled: isAuthority && !activeWO,
+    enabled: isAuthority && !activeWO && !isSubcontractorTab,
     staleTime: 30 * 1000
   });
 
-  // Fetch reports specifically for active project timeline using React Query
+  // Fetch reports specifically for active project timeline using React Query (inactive on Subcontractor tab)
   const { data: projectReportsData, isLoading: loadingProjectReports, error: projectReportsError } = useQuery({
     queryKey: ['progressReports', 'project', activeWO?.work_order_no],
     queryFn: async () => {
@@ -245,22 +277,22 @@ const DailyProgress = () => {
       });
       return (res.data?.reports ?? []).slice().reverse();
     },
-    enabled: !!activeWO,
+    enabled: isLedgerView,
     staleTime: 30 * 1000
   });
 
   const allReports = allReportsData || [];
   const reports = projectReportsData || STABLE_EMPTY_ARRAY;
-  const loading = loadingAllReports || (activeWO ? loadingProjectReports : false);
+  const loading = loadingAllReports || (isLedgerView ? loadingProjectReports : false);
 
-  // §10.1 - Break records query, scoped to selected work order
+  // §10.1 - Break records query, scoped to selected work order (inactive on Subcontractor tab)
   const { data: breakRecordsData } = useQuery({
     queryKey: ['activityBreaks', 'project', activeWO?.work_order_no],
     queryFn: async () => {
       const res = await getActivityBreaks({ work_order_no: activeWO.work_order_no });
       return res.data?.breaks ?? [];
     },
-    enabled: !!activeWO,
+    enabled: isLedgerView,
     staleTime: 30 * 1000
   });
   const breakRecords = breakRecordsData || STABLE_EMPTY_ARRAY;
@@ -667,14 +699,14 @@ const DailyProgress = () => {
           )}
 
           {/* ──────────────── PAGE FLOW ──────────────── */}
-          {activeWO ? (
+          {isLedgerView ? (
             /* ========================================================
                PROJECT DRILL DOWN VIEW (SPREADSHEET GRID)
                ======================================================== */
             <div className="space-y-6 animate-fadeIn max-w-[96%] mx-auto">
 
               {/* Nav Header */}
-              <div className="flex justify-between items-center pb-4 border-b border-white/5">
+              <div className="flex flex-wrap justify-between items-center gap-3 pb-4 border-b border-white/5">
                 <button
                   onClick={() => {
                     clearWO();
@@ -689,9 +721,24 @@ const DailyProgress = () => {
                   Back to Dashboard
                 </button>
 
-                <h2 className="text-sm font-bold tracking-wider text-slate-400 font-sans">
-                  Daily Work Progress Entry Sheet
-                </h2>
+                <div className="flex flex-wrap items-center gap-3">
+                  {canReadSubcontract && (
+                    <Button
+                      variant="glass"
+                      size="sm"
+                      onClick={() => {
+                        setActiveReport(null);
+                        closeCreateFlow();
+                        jumpToSubcontractorTab(activeWO.work_order_no);
+                      }}
+                    >
+                      Subcontractor Daily Work →
+                    </Button>
+                  )}
+                  <h2 className="text-sm font-bold tracking-wider text-slate-400 font-sans">
+                    Daily Work Progress Entry Sheet
+                  </h2>
+                </div>
               </div>
 
               {/* Geographical details boxes */}
@@ -1165,10 +1212,10 @@ const DailyProgress = () => {
                   </button>
 
                   {/* Navigation Tab Switcher */}
-                  <div className="flex bg-slate-900/90 p-1.5 rounded-2xl border border-white/15 backdrop-blur-xl shadow-lg flex-1 md:flex-none">
+                  <div className="flex flex-wrap bg-slate-900/90 p-1.5 rounded-2xl border border-white/15 backdrop-blur-xl shadow-lg flex-1 md:flex-none gap-1">
                     <button
-                      onClick={() => setCurrentTab('dashboard')}
-                      className={`flex-grow md:flex-none px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition ${currentTab === 'dashboard'
+                      onClick={() => handleMainTabSwitch('dashboard')}
+                      className={`flex-grow md:flex-none px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition ${effectiveTab === 'dashboard'
                         ? 'bg-white text-slate-950 shadow-md font-black'
                         : 'text-slate-200 hover:text-white font-extrabold hover:bg-white/10'
                         }`}
@@ -1176,20 +1223,31 @@ const DailyProgress = () => {
                       Overview Dashboard
                     </button>
                     <button
-                      onClick={() => setCurrentTab('directory')}
-                      className={`flex-grow md:flex-none px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition ${currentTab === 'directory'
+                      onClick={() => handleMainTabSwitch('directory')}
+                      className={`flex-grow md:flex-none px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition ${effectiveTab === 'directory'
                         ? 'bg-white text-slate-950 shadow-md font-black'
                         : 'text-slate-200 hover:text-white font-extrabold hover:bg-white/10'
                         }`}
                     >
                       Projects Directory
                     </button>
+                    {canReadSubcontract && (
+                      <button
+                        onClick={() => handleMainTabSwitch('subcontractor')}
+                        className={`flex-grow md:flex-none px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition ${effectiveTab === 'subcontractor'
+                          ? 'bg-white text-slate-950 shadow-md font-black'
+                          : 'text-slate-200 hover:text-white font-extrabold hover:bg-white/10'
+                          }`}
+                      >
+                        Subcontractor Daily Work
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
 
               {/* TAB 1: OPERATIONS DASHBOARD */}
-              {currentTab === 'dashboard' && (
+              {effectiveTab === 'dashboard' && (
                 <div className="space-y-8 animate-fadeIn">
 
                   {/* ──────────────── A. JE ROLE DASHBOARD VIEW ──────────────── */}
@@ -1586,7 +1644,7 @@ const DailyProgress = () => {
               )}
 
               {/* TAB 2: PROJECTS REGISTRY DIRECTORY */}
-              {currentTab === 'directory' && (
+              {effectiveTab === 'directory' && (
                 <div className="space-y-6 animate-fadeIn">
                   {/* Search filters */}
                   <div className="glass-panel p-5 rounded-3xl border border-white/5 flex flex-col gap-4">
@@ -1696,6 +1754,25 @@ const DailyProgress = () => {
                     )}
                   </div>
                 </div>
+              )}
+
+              {/* TAB 3: SUBCONTRACTOR DAILY WORK */}
+              {effectiveTab === 'subcontractor' && (
+                <SubcontractorProgressView
+                  projects={projects}
+                  loadingProjects={loadingProjects}
+                  activeWONo={activeWONo}
+                  workDate={workDate}
+                  subTab={subTab}
+                  subPage={subPage}
+                  userRole={user?.role}
+                  onSelectWO={selectWO}
+                  onChangeWorkDate={setWorkDate}
+                  onOpenEntryForDate={openSubcontractorEntryForDate}
+                  onChangeSubTab={setSubTab}
+                  onChangeSubPage={setSubPage}
+                  registerNavigationGuard={registerSubcontractGuard}
+                />
               )}
             </div>
           )}

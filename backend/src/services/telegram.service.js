@@ -28,6 +28,10 @@ async function sendOtp(telegramChatId, otp) {
     return { success: true, mode: 'console' };
   }
 
+  if (process.env.NODE_ENV === 'test' || process.env.TELEGRAM_MODE === 'disabled') {
+    return { success: true, mode: 'console' };
+  }
+
   if (!TELEGRAM_BOT_TOKEN) {
     console.warn('[OTP SERVICE] TELEGRAM_BOT_TOKEN is not set — cannot send via Telegram. Falling back to console.');
     return { success: true, mode: 'console' };

@@ -406,7 +406,8 @@ describe('subcontractDailyProgress — routes, validation, auth, and error mappi
         SDW10: 409,
         SDW11: 422,
         SDW12: 422,
-        SDW13: 409
+        SDW13: 409,
+        SDW14: 409
       };
 
       vi.spyOn(supabase, 'from').mockImplementation(() => makeChain({ data: null, error: null }));

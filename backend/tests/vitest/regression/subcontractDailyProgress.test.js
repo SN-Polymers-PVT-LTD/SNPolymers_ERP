@@ -539,4 +539,343 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
     expect(res.statusCode).toBe(422);
     expect(res.body.code).toBe('SDW01');
   });
+
+  test('enforces quantity across dates, rolls back a rejected batch, and permits reducing a legacy overrun', async () => {
+    const early = istDateOffset(-30);
+    const later = istDateOffset(-29);
+    const base = {
+      work_order_no: woMain,
+      expected_cost_estimate_id: costEstimateId,
+      expected_cost_estimate_revision: 4
+    };
+    const row = (completed_qty, expected_row_version = null, subcontractor_id = contractorBId) => ({
+      subcontractor_id,
+      subcontract_work_id: workMainId,
+      completed_qty,
+      expected_row_version
+    });
+    const save = (work_date, entries, user = je2) => requestAppJson(
+      'PUT', '/api/v1/auth/daily-progress/subcontractor/entry', {
+        cookie: `accessToken=${user.cookies.accessToken}`,
+        body: { ...base, work_date, entries }
+      }
+    );
+
+    const { error } = await supabase.from('project_cost_estimates')
+      .update({ estimate_status: 'Final Approved' }).eq('estimate_id', costEstimateId);
+    expect(error).toBeNull();
+
+    expect((await save(later, [row('5')])).statusCode).toBe(200);
+    const rejected = await save(early, [row('1', null, contractorAId), row('496')]);
+    expect(rejected.statusCode).toBe(409);
+    expect(rejected.body.code).toBe('SDW14');
+    expect(rejected.body.message).toContain('495.0000 m');
+    expect(rejected.body.latest_entry.rows.find((item) => item.subcontractor_id === contractorBId))
+      .toMatchObject({ before_qty: '0.0000', on_date_qty: null, maximum_on_date_qty: '495.0000' });
+    const { data: rolledBack } = await supabase.from('subcontract_daily_work_entries')
+      .select('id').eq('work_order_no', woMain).eq('work_date', early);
+    expect(rolledBack).toEqual([]);
+
+    expect((await save(early, [row('495')])).statusCode).toBe(200);
+    expect((await save(early, [row('495')])).body.saved_rows[0].row_version).toBe(1);
+
+    // Simulate data recorded before the hard limit was introduced.
+    const client = await createPgClient(process.env.SUPABASE_TEST_DB_URI);
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT set_config('app.subcontract_daily_work_write', 'on', true)");
+      await client.query(
+        `UPDATE public.subcontract_daily_work_entries SET completed_qty = 497
+          WHERE work_order_no = $1 AND work_date = $2 AND subcontractor_id = $3`,
+        [woMain, early, contractorBId]
+      );
+      await client.query('COMMIT');
+    } finally {
+      await client.end();
+    }
+    expect((await save(early, [row('498', 1)])).body.code).toBe('SDW14');
+    const reduced = await save(early, [row('496', 1)]);
+    expect(reduced.statusCode).toBe(200);
+    expect(reduced.body.entry.rows.find((item) => item.subcontractor_id === contractorBId))
+      .toMatchObject({ on_date_qty: '496.0000', is_over_scope_all_dates: true });
+    expect((await save(early, [row('496', 1)])).body.saved_rows[0].row_version).toBe(2);
+
+    // Both requests individually fit Contractor A, but together exceed 1,000.
+    const competing = await Promise.all([
+      save(early, [row('900', null, contractorAId)]),
+      save(later, [row('900', null, contractorAId)], je3)
+    ]);
+    expect(competing.map((res) => res.statusCode).sort()).toEqual([200, 409]);
+    expect(competing.find((res) => res.statusCode === 409).body.code).toBe('SDW14');
+  });
+  test('enforces the 36 JOB boundary through approved additions, reductions, and scope removal', async () => {
+    const workOrder = `WO-SDW-LIFECYCLE-${suffix}`;
+    const earlier = istDateOffset(-3);
+    const later = istDateOffset(-2);
+    // The valid batch row sorts first in the save RPC, so the later failure
+    // proves that a preceding update and its audit event roll back.
+    const [otherContractor, cappedContractor] = [contractorAId, contractorBId].sort();
+
+    const { error: projectError } = await supabase.from('projects_master').insert({
+      work_order_no: workOrder, estimate_no: `EST-SDW-LIFECYCLE-${suffix}`,
+      site_details: 'Lifecycle Test Site', state: 'Assam', district: 'Kamrup',
+      zone: 'Z1', department: 'PWD', status: 'Running', work_order_value: 5000000,
+      created_by: ho1.mobile.canonical, edited_by: ho1.mobile.canonical, zo_user_id: zo1.mobile.canonical
+    });
+    expect(projectError).toBeNull();
+    const { error: mappingError } = await supabase.from('work_order_mappings').insert({
+      work_order_no: workOrder, je_user_id: je2.mobile.canonical, is_active: true,
+      reason: 'Assigned', assigned_by: admin1.mobile.canonical, zo_user_id: zo1.mobile.canonical
+    });
+    expect(mappingError).toBeNull();
+    const { data: work, error: workError } = await supabase.from('subcontract_work_master')
+      .insert({ sub_head: 'Pipeline', material_details: `Lifecycle JOB ${suffix}`, unit: 'JOB', created_by: admin1.mobile.canonical })
+      .select('id').single();
+    expect(workError).toBeNull();
+
+    const call = (method, path, user, body) => requestAppJson(method, `/api/v1/auth/${path}`, {
+      cookie: `accessToken=${user.cookies.accessToken}`, body
+    });
+    const ok = async (method, path, user, body, status = 200) => {
+      const response = await call(method, path, user, body);
+      expect(response.statusCode, `${method} ${path}: ${JSON.stringify(response.body)}`).toBe(status);
+      return response.body;
+    };
+    let subcontract = (await ok('POST', 'subcontract-estimates', je2, { work_order_no: workOrder }, 201)).estimate;
+    const subcontractPath = `subcontract-estimates/${subcontract.subcontract_estimate_id}`;
+    const workflow = async (action, user) => {
+      subcontract = (await ok('POST', `${subcontractPath}/workflow`, user, {
+        action, remarks: action === 'REOPEN' ? 'Revise approved scope' : undefined,
+        expected_updated_at: subcontract.updated_at
+      })).estimate;
+    };
+    const contribution = (qty, entry_kind, subcontractor_id = cappedContractor, adjusts_line_id = null) => ({
+      qty, rate: 100, entry_kind, subcontractor_id, subcontract_work_id: work.id, adjusts_line_id
+    });
+    const author = async (lines) => {
+      subcontract = (await ok('PUT', `${subcontractPath}/lines`, je2, {
+        lines, expected_updated_at: subcontract.updated_at
+      })).estimate;
+    };
+    const approveSubcontract = async (submission) => {
+      await workflow(submission, je2);
+      for (const [stage, reviewer] of [['ZO', zo1], ['HO', ho1]]) {
+        await workflow(`OPEN_${stage}_REVIEW`, reviewer);
+        const approvals = subcontract.project_subcontract_estimate_lines
+          .filter((line) => line.final_approved_revision == null)
+          .map((line) => ({ line_id: line.line_id, approve_status: 'Approve' }));
+        subcontract = (await ok('POST', `${subcontractPath}/review-rows`, reviewer, {
+          stage, approvals, expected_updated_at: subcontract.updated_at
+        })).estimate;
+        await workflow(`${stage}_APPROVE`, reviewer);
+      }
+      expect(subcontract.estimate_status).toBe('Final Approved');
+    };
+
+    await author([contribution(36, 'BASE'), contribution(100, 'BASE', otherContractor)]);
+    await approveSubcontract('SUBMIT');
+    const baseLine = subcontract.project_subcontract_estimate_lines.find((line) => line.subcontractor_id === cappedContractor);
+    const cost = (await ok('POST', 'estimates', je2, { work_order_no: workOrder, zonal_office_no: 'ZO-1' }, 201)).estimate;
+    const costPath = `estimates/${cost.estimate_id}`;
+    const approveCost = async () => {
+      await ok('POST', `${costPath}/submit`, je2);
+      const { data: items, error } = await supabase.from('project_cost_estimate_items')
+        .select('item_id, qty').eq('estimate_id', cost.estimate_id);
+      expect(error).toBeNull();
+      const approvals = items.filter((item) => Number(item.qty) > 0)
+        .map(({ item_id }) => ({ item_id, approve_status: 'Approve' }));
+      for (const reviewer of [zo1, ho1]) {
+        await ok('PATCH', `${costPath}/review`, reviewer);
+        await ok('POST', `${costPath}/row-approvals`, reviewer, { approvals });
+        await ok('POST', `${costPath}/submit-review`, reviewer);
+      }
+    };
+    const reviseCost = async () => {
+      await ok('POST', `${costPath}/reopen`, zo1);
+      await approveCost();
+    };
+    const dailyPath = 'daily-progress/subcontractor/entry';
+    const getEntry = async (work_date = earlier) => (await ok('GET', `${dailyPath}?${new URLSearchParams({
+      work_order_no: workOrder, work_date
+    })}`, je2)).entry;
+    const cappedRow = (entry) => entry.rows.find((item) => item.subcontractor_id === cappedContractor);
+    const quantity = (completed_qty, expected_row_version = null, subcontractor_id = cappedContractor) => ({
+      subcontractor_id, subcontract_work_id: work.id, completed_qty, expected_row_version
+    });
+    const save = (snapshot, entries) => call('PUT', dailyPath, je2, {
+      work_order_no: workOrder, work_date: snapshot.work_date,
+      expected_cost_estimate_id: cost.estimate_id,
+      expected_cost_estimate_revision: snapshot.cost_estimate.estimate_revision,
+      entries
+    });
+
+    await approveCost();
+    expect((await save(await getEntry(later), [quantity('5')])).statusCode).toBe(200);
+    const firstDay = await getEntry();
+    expect(cappedRow(firstDay)).toMatchObject({ approved_qty: '36.0000', maximum_on_date_qty: '31.0000', unit: 'JOB' });
+    const validPartner = (await save(firstDay, [quantity('1', null, otherContractor)])).body.saved_rows[0];
+    const audit = async () => {
+      const { data, error } = await supabase.from('audit_log').select('id, action')
+        .eq('record_identifier', validPartner.id).order('id');
+      expect(error).toBeNull();
+      return data;
+    };
+    const auditBefore = await audit();
+    expect(auditBefore).toHaveLength(1);
+    const rejected = await save(firstDay, [quantity('2', 1, otherContractor), quantity('32')]);
+    expect(rejected).toMatchObject({ statusCode: 409, body: { code: 'SDW14' } });
+    const afterReject = await getEntry();
+    expect(cappedRow(afterReject).on_date_qty).toBeNull();
+    expect(afterReject.rows.find((item) => item.subcontractor_id === otherContractor))
+      .toMatchObject({ on_date_qty: '1.0000', row_version: 1 });
+    expect(await audit()).toEqual(auditBefore);
+    expect((await save(afterReject, [quantity('31')])).statusCode).toBe(200);
+    expect(cappedRow(await getEntry(later)).on_date_qty).toBe('5.0000');
+
+    const update = [quantity('2', 1, otherContractor)];
+    expect((await save(await getEntry(), update)).body.saved_rows[0].row_version).toBe(2);
+    const auditAfterUpdate = await audit();
+    expect(auditAfterUpdate).toHaveLength(2);
+    expect((await save(await getEntry(), update)).body.saved_rows[0].row_version).toBe(2);
+    expect(await audit()).toEqual(auditAfterUpdate);
+
+    await workflow('REOPEN', zo1);
+    await author([contribution(14, 'ADDITION')]);
+    expect(cappedRow(await getEntry()).maximum_on_date_qty).toBe('31.0000');
+    await approveSubcontract('SUBMIT_REOPENED');
+    expect(cappedRow(await getEntry()).maximum_on_date_qty).toBe('31.0000');
+    const addition = subcontract.project_subcontract_estimate_lines.find((line) => line.entry_kind === 'ADDITION');
+    await reviseCost();
+    const enlarged = await getEntry();
+    expect(cappedRow(enlarged)).toMatchObject({ approved_qty: '50.0000', maximum_on_date_qty: '45.0000' });
+    expect(enlarged.rows.find((item) => item.subcontractor_id === otherContractor).approved_qty).toBe('100.0000');
+    expect((await save(enlarged, [quantity('35', 1)])).statusCode).toBe(200);
+
+    await workflow('REOPEN', zo1);
+    await author([contribution(-14, 'ADJUSTMENT', cappedContractor, addition.line_id)]);
+    await approveSubcontract('SUBMIT_REOPENED');
+    await reviseCost();
+    const reduced = await getEntry();
+    expect(cappedRow(reduced)).toMatchObject({ approved_qty: '36.0000', on_date_qty: '35.0000', is_over_scope_all_dates: true });
+    expect((await save(reduced, [quantity('36', 2)])).body.code).toBe('SDW14');
+    expect((await save(reduced, [quantity('33', 2)])).statusCode).toBe(200);
+    expect(cappedRow(await getEntry(later)).on_date_qty).toBe('5.0000');
+
+    const stale = await getEntry();
+    await workflow('REOPEN', zo1);
+    await author([contribution(-36, 'ADJUSTMENT', cappedContractor, baseLine.line_id)]);
+    await approveSubcontract('SUBMIT_REOPENED');
+    await reviseCost();
+    const removed = await getEntry();
+    expect(cappedRow(removed)).toBeUndefined();
+    expect((await save(stale, [quantity('32', 3)])).body.code).toBe('SDW10');
+    expect((await save(removed, [quantity('32', 3)])).body.code).toBe('SDW12');
+    const history = await ok('GET', `daily-progress/subcontractor/history?work_order_no=${workOrder}`, zo1);
+    expect(history.rows.filter((item) => item.subcontractor_id === cappedContractor))
+      .toEqual([
+        expect.objectContaining({ completed_qty: '5.0000', in_current_scope: false }),
+        expect.objectContaining({ completed_qty: '33.0000', in_current_scope: false })
+      ]);
+    expect((await save(removed, [quantity('3', 2, otherContractor)])).statusCode).toBe(200);
+  }, 30000);
+
+  test('serializes daily saves against estimate revision and JE transfer in both commit orders', async () => {
+    const lockOwner = await createPgClient(process.env.SUPABASE_TEST_DB_URI);
+    const waiter = await createPgClient(process.env.SUPABASE_TEST_DB_URI);
+    await lockOwner.connect();
+    await waiter.connect();
+
+    const revision = ['UPDATE public.project_cost_estimates SET estimate_revision = 5 WHERE estimate_id = $1', [costEstimateId]];
+    const transfer = [
+      `SELECT public.deactivate_work_order_mapping_transact(id, 'Transferred', $3)
+       FROM public.work_order_mappings WHERE work_order_no = $1 AND je_user_id = $2 AND is_active`,
+      [woMain, je2.mobile.canonical, admin1.mobile.canonical]
+    ];
+    const save = (date) => [
+      'SELECT public.save_subcontract_daily_work_entries($1, $2, $3, 4, $4::jsonb, $5)',
+      [woMain, date, costEstimateId, JSON.stringify([{
+        subcontractor_id: contractorAId,
+        subcontract_work_id: workMainId,
+        completed_qty: '1',
+        expected_row_version: null
+      }]), je2.mobile.canonical]
+    ];
+
+    async function commitInOrder(firstQuery, secondQuery, rejectedCode) {
+      await lockOwner.query('BEGIN');
+      await waiter.query('BEGIN');
+      await waiter.query("SET LOCAL statement_timeout = '8s'");
+      let pending;
+      try {
+        await lockOwner.query(...firstQuery);
+        pending = waiter.query(...secondQuery).then(() => null, (error) => error);
+
+        // Check actual lock contention before releasing either transaction.
+        // This covers both commit orders without relying on a fixed sleep.
+        let blocked = false;
+        for (let attempt = 0; attempt < 80; attempt += 1) {
+          const { rows: [row] } = await lockOwner.query(
+            'SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked',
+            [waiter.processID]
+          );
+          if (row.blocked) {
+            blocked = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        expect(blocked).toBe(true);
+
+        await lockOwner.query('COMMIT');
+        const error = await pending;
+        if (rejectedCode) {
+          expect(error).toMatchObject({ code: rejectedCode });
+          await waiter.query('ROLLBACK');
+        } else {
+          expect(error).toBeNull();
+          await waiter.query('COMMIT');
+        }
+      } finally {
+        await lockOwner.query('ROLLBACK');
+        await pending;
+        await waiter.query('ROLLBACK');
+      }
+    }
+
+    try {
+      const dates = [-43, -42, -41, -40].map(istDateOffset);
+      await commitInOrder(revision, save(dates[0]), 'SDW10');
+      await lockOwner.query('UPDATE public.project_cost_estimates SET estimate_revision = 4 WHERE estimate_id = $1', [costEstimateId]);
+      await commitInOrder(save(dates[1]), revision);
+      await lockOwner.query('UPDATE public.project_cost_estimates SET estimate_revision = 4 WHERE estimate_id = $1', [costEstimateId]);
+
+      await commitInOrder(transfer, save(dates[2]), 'SDW06');
+      await lockOwner.query(
+        `UPDATE public.work_order_mappings SET is_active = true, reason = 'Assigned',
+           deactivated_at = NULL, deactivated_by = NULL, deactivated_by_name = NULL
+         WHERE work_order_no = $1 AND je_user_id = $2`,
+        [woMain, je2.mobile.canonical]
+      );
+      await commitInOrder(save(dates[3]), transfer);
+
+      const { rows } = await lockOwner.query(
+        `SELECT entry.work_date::text, entry.completed_qty::text, entry.row_version,
+           (SELECT count(*)::integer FROM public.audit_log audit
+            WHERE audit.record_identifier = entry.id::text
+              AND audit.module_name = 'Subcontractor Daily Work') AS audit_events
+         FROM public.subcontract_daily_work_entries entry
+         WHERE entry.work_order_no = $1 AND entry.work_date = ANY($2::date[])
+         ORDER BY entry.work_date`,
+        [woMain, dates]
+      );
+      expect(rows).toEqual([dates[1], dates[3]].map((work_date) => ({
+        work_date, completed_qty: '1.0000', row_version: 1, audit_events: 1
+      })));
+    } finally {
+      await waiter.end();
+      await lockOwner.end();
+    }
+  }, 30000);
+
 });

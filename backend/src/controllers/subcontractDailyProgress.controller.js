@@ -16,10 +16,11 @@ const SQLSTATE_TO_HTTP = {
   SDW10: 409,
   SDW11: 422,
   SDW12: 422,
-  SDW13: 409
+  SDW13: 409,
+  SDW14: 409
 };
 
-const CONFLICT_SNAPSHOT_CODES = new Set(['SDW10', 'SDW13']);
+const CONFLICT_SNAPSHOT_CODES = new Set(['SDW10', 'SDW13', 'SDW14']);
 
 /**
  * Authorizes read access for a work order based on canonical project and mapping rules:
@@ -259,6 +260,20 @@ async function saveSubcontractDailyEntry(req, res) {
           );
           if (latestEntry) {
             body.latest_entry = latestEntry;
+            if (mapped.code === 'SDW14') {
+              try {
+                const details = JSON.parse(error.details);
+                const row = latestEntry.rows.find((item) =>
+                  item.subcontractor_id === details.subcontractor_id &&
+                  item.subcontract_work_id === details.subcontract_work_id
+                );
+                if (row) {
+                  body.message = `${row.subcontractor_name} · ${row.sub_head}: approved scope across all dates would be exceeded. Maximum for this date is ${row.maximum_on_date_qty} ${row.unit}. If your existing entry is already over that maximum, you can reduce it.`;
+                }
+              } catch {
+                // The general RPC message is sufficient if row details are unavailable.
+              }
+            }
           }
         }
 
