@@ -941,6 +941,25 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
     const details = await requestAppJson('GET', `${path}/${requisition.requisition_id}`, { cookie: cookieFor(zo1) });
     expect(details.statusCode).toBe(200);
     expect(details.body.requisition.subcontract_measurement).toEqual(requisition.subcontract_measurement);
+
+    const { data: mappings, error: mappingsError } = await supabase.from('work_order_mappings')
+      .select('id').eq('work_order_no', woMain).eq('is_active', true);
+    expect(mappingsError).toBeNull();
+    expect(mappings.length).toBeGreaterThan(0);
+    for (const mapping of mappings) {
+      const { error: deactivateError } = await supabase.rpc('deactivate_work_order_mapping_transact', {
+        p_id: mapping.id, p_reason: 'Removed', p_actor: zo1.mobile.canonical
+      });
+      expect(deactivateError).toBeNull();
+    }
+    expect((await requestAppJson('GET', progressPath, { cookie: cookieFor(zo1) })).statusCode).toBe(403);
+    const reviewPath = `${path}/${requisition.requisition_id}/subcontract-review`;
+    const review = await requestAppJson('GET', `${reviewPath}?work_period_from=2000-01-03`, { cookie: cookieFor(zo1) });
+    expect(review.statusCode, JSON.stringify(review.body)).toBe(200);
+    expect(review.body.progress).toMatchObject({ period_logged_qty: '2.1250' });
+    expect(review.body.capacity).toHaveProperty('effective_available_capacity');
+    expect((await requestAppJson('GET', reviewPath, { cookie: cookieFor(zo2) })).statusCode).toBe(404);
+    expect((await requestAppJson('GET', reviewPath, { cookie })).statusCode).toBe(403);
   });
 
 });

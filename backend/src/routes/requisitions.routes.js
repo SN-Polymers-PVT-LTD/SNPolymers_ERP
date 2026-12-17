@@ -13,6 +13,7 @@ const {
   getSubcontractorCapacity,
   getSubcontractFinanceCapacity,
   getSubcontractRequisitionProgress,
+  getSubcontractRequisitionReview,
   getSubcontractorLedger,
   getSubcontractorLedgerEntries,
   getSubcontractorRequisitions,
@@ -75,6 +76,7 @@ router.get('/subcontractor-ledger', requireRole(readerRoles), getSubcontractorLe
 router.get('/beneficiary-suggestions', requireRole(readerRoles), searchProjectsBeneficiaries);
 router.get('/beneficiary-master', requireRole(readerRoles), getProjectsBeneficiaries);
 router.get('/indian-banks', requireRole(readerRoles), getIndianBanks);
+router.get('/:id/subcontract-review', requireRole(approverRoles), getSubcontractRequisitionReview);
 router.get('/:id', requireRole(readerRoles), getRequisitionById);
 
 // Create endpoint

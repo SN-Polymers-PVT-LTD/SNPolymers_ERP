@@ -18,6 +18,7 @@ import {
   getMainHeadCapacity,
   getSubcontractFinanceCapacity,
   getSubcontractRequisitionProgress,
+  getSubcontractRequisitionReview,
   getSubcontractorLedger,
   getIndianBanks
 } from '../api/requisitionsApi';
@@ -382,6 +383,9 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
 
   const [zoBalance, setZoBalance] = useState(null);
   const [capacityMetrics, setCapacityMetrics] = useState(null);
+  const [subcontractCapacity, setSubcontractCapacity] = useState(null);
+  const [liveProgress, setLiveProgress] = useState(null);
+  const [reviewFiguresUnavailable, setReviewFiguresUnavailable] = useState(false);
   const [loadingMetrics, setLoadingMetrics] = useState(true);
 
   const requisitionAmount = Number(requisition.requisition_amount);
@@ -390,6 +394,12 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
     : null;
 
   const [requisitionDetail, setRequisitionDetail] = useState(requisition);
+  const activeMeasurement = requisitionDetail?.subcontract_measurement ?? requisition.subcontract_measurement;
+  const effectiveSubcontractorId = requisitionDetail?.subcontractor_id ?? requisition.subcontractor_id;
+  const effectiveWorkId = requisitionDetail?.subcontract_work_id ?? requisition.subcontract_work_id;
+  const isCanonicalSubcontract =
+    requisition.material_main_head === 'Sub Contractor' &&
+    Boolean(effectiveSubcontractorId && effectiveWorkId);
 
   const benName = requisitionDetail?.beneficiary_name || requisition?.beneficiary_name;
   const benAcNo = requisitionDetail?.beneficiary_ac_no || requisition?.beneficiary_ac_no;
@@ -399,41 +409,112 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
   const hasBeneficiary = Boolean(benName || benAcNo || benIfsc || benBankName);
 
   useEffect(() => {
+    let isCurrent = true;
+    const controller = new AbortController();
+
     const loadMetrics = async () => {
       setLoadingMetrics(true);
       setError('');
+      setCapacityMetrics(null);
+      setSubcontractCapacity(null);
+      setLiveProgress(null);
+      setReviewFiguresUnavailable(false);
+
       try {
-        const [balanceRes, capacityRes, detailRes] = await Promise.all([
+        const [balanceRes, detailRes] = await Promise.all([
           getZonalBalances().catch(() => ({ data: { balances: [] } })),
-          getMainHeadCapacity(requisition.work_order_no, requisition.material_main_head).catch(() => ({ data: null })),
           getRequisitionById(requisition.requisition_id).catch(() => ({ data: null }))
         ]);
+        if (!isCurrent) return;
+
+        const detailReq = detailRes.data?.requisition || null;
+        if (detailReq) {
+          setRequisitionDetail(detailReq);
+        }
 
         const balanceList = balanceRes.data?.balances || [];
         if (balanceList.length > 0) {
           setZoBalance(Number(balanceList[0].available_balance));
         }
 
-        if (capacityRes.data) {
-          setCapacityMetrics({
-            mainHeadEstimate: Number(capacityRes.data.mainHeadEstimate),
-            cumulativeApproved: Number(capacityRes.data.cumulativeApproved),
-            remainingCapacity: Number(capacityRes.data.remainingCapacity),
-            estimateLifecycle: capacityRes.data.estimateLifecycle || null
-          });
-        }
+        const subId = detailReq?.subcontractor_id ?? requisition.subcontractor_id;
+        const workId = detailReq?.subcontract_work_id ?? requisition.subcontract_work_id;
+        if (requisition.material_main_head === 'Sub Contractor' && subId && workId) {
+          const review = await getSubcontractRequisitionReview(requisition.requisition_id, controller.signal)
+            .catch(() => null);
+          if (!isCurrent) return;
+          if (!review?.data?.success) {
+            setReviewFiguresUnavailable(true);
+            return;
+          }
 
-        if (detailRes.data?.requisition) {
-          setRequisitionDetail(detailRes.data.requisition);
+          const { capacity: c, progress } = review.data;
+          if (c) {
+            setSubcontractCapacity({
+              approvedCapacity: Number(c.approved_capacity || 0),
+              reservedAmount: Number(c.reserved_amount || 0),
+              paidOrSettledAmount: Number(c.paid_or_settled_amount || 0),
+              consumedAmount: Number(c.consumed_amount || 0),
+              availableContractorCapacity: Number(c.available_contractor_capacity || 0),
+              availableCostEstimateCapacity: Number(c.available_cost_estimate_capacity || 0),
+              effectiveAvailableCapacity: Number(c.effective_available_capacity || 0)
+            });
+          }
+          setLiveProgress(progress);
+        } else {
+          const capacityRes = await getMainHeadCapacity(
+            requisition.work_order_no,
+            requisition.material_main_head
+          ).catch(() => ({ data: null }));
+          if (!isCurrent) return;
+
+          if (capacityRes.data) {
+            setCapacityMetrics({
+              mainHeadEstimate: Number(capacityRes.data.mainHeadEstimate),
+              cumulativeApproved: Number(capacityRes.data.cumulativeApproved),
+              remainingCapacity: Number(capacityRes.data.remainingCapacity),
+              estimateLifecycle: capacityRes.data.estimateLifecycle || null
+            });
+          }
         }
       } catch (err) {
         console.error('Failed to load metrics for action validation:', err);
       } finally {
-        setLoadingMetrics(false);
+        if (isCurrent) {
+          setLoadingMetrics(false);
+        }
       }
     };
     loadMetrics();
+
+    return () => {
+      isCurrent = false;
+      controller.abort();
+    };
   }, [requisition]);
+
+  const parsedApproved = approvedAmount !== '' && approvedAmount != null ? Number(approvedAmount) : null;
+  const activeReviewAmount = parsedApproved !== null && !Number.isNaN(parsedApproved)
+    ? parsedApproved
+    : requisitionAmount;
+  const liveLoggedValue = liveProgress?.total_logged_value != null ? Number(liveProgress.total_logged_value) : null;
+  const reviewProjectedConsumed = subcontractCapacity !== null
+    ? subcontractCapacity.consumedAmount + activeReviewAmount
+    : null;
+  const reviewExceedsLoggedValue = approveType === 'Approve' &&
+    isCanonicalSubcontract &&
+    reviewProjectedConsumed !== null &&
+    liveLoggedValue !== null &&
+    reviewProjectedConsumed > liveLoggedValue;
+  const measurementChangedSinceSubmission = Boolean(
+    activeMeasurement &&
+    liveProgress &&
+    (liveProgress.total_logged_qty !== activeMeasurement.total_logged_qty ||
+      liveProgress.approved_qty !== activeMeasurement.approved_qty ||
+      toScaledInt(liveProgress.period_logged_qty) !== toScaledInt(activeMeasurement.period_logged_qty) ||
+      (liveProgress.period_logged_value != null && activeMeasurement.period_logged_value != null &&
+        toScaledInt(liveProgress.period_logged_value) !== toScaledInt(activeMeasurement.period_logged_value)))
+  );
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -455,7 +536,11 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
         setError('Approved amount cannot exceed requisition amount.');
         return;
       }
-      if (capacityMetrics !== null && amt > capacityMetrics.remainingCapacity) {
+      if (isCanonicalSubcontract && subcontractCapacity !== null && amt > subcontractCapacity.effectiveAvailableCapacity) {
+        setError(`Approved amount cannot exceed Effective Available Subcontract Capacity (₹${subcontractCapacity.effectiveAvailableCapacity.toLocaleString('en-IN')}).`);
+        return;
+      }
+      if (!isCanonicalSubcontract && capacityMetrics !== null && amt > capacityMetrics.remainingCapacity) {
         setError(`Approved amount cannot exceed Remaining Main Head Capacity (₹${capacityMetrics.remainingCapacity.toLocaleString('en-IN')}).`);
         return;
       }
@@ -524,7 +609,22 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
 
       <form id="workflow-action-form" onSubmit={handleSubmit} className="space-y-4 text-left">
         {requisition.material_main_head === 'Sub Contractor' && (
-          <SubcontractMeasurement submitted measurement={requisition.subcontract_measurement} />
+          <SubcontractMeasurement submitted measurement={activeMeasurement} />
+        )}
+        {reviewFiguresUnavailable && (
+          <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
+            Current subcontract progress and finance capacity are unavailable.
+          </p>
+        )}
+        {isCanonicalSubcontract && liveProgress && (
+          <div className="space-y-2">
+            <SubcontractMeasurement heading="Current live work progress" measurement={liveProgress} />
+            {measurementChangedSinceSubmission && (
+              <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
+                Logged work or approved scope has changed since this request was submitted.
+              </p>
+            )}
+          </div>
         )}
         {/* Read-Only Info */}
         <div className="grid grid-cols-2 gap-3.5 bg-white/[0.01] border border-white/5 p-4 rounded-2xl">
@@ -654,6 +754,37 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
                   <span className="animate-spin rounded-full h-3 w-3 border-t-2 border-b-2 border-indigo-500" />
                   <span className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Loading Financial Data…</span>
                 </div>
+              ) : isCanonicalSubcontract ? (
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <div className="text-slate-400">Zonal Office Available Balance:</div>
+                  <div className={zoBalance !== null && zoBalance <= 0 ? "text-red-400 font-mono font-bold text-right" : "text-slate-200 font-mono text-right"}>
+                    {zoBalance !== null ? formatCurrency(zoBalance) : '—'}
+                  </div>
+                  <div className="text-slate-400">Approved Contractor Capacity:</div>
+                  <div className="text-slate-200 font-mono text-right">
+                    {subcontractCapacity ? formatCurrency(subcontractCapacity.approvedCapacity) : '—'}
+                  </div>
+                  <div className="text-slate-400">Reserved:</div>
+                  <div className="text-slate-200 font-mono text-right">
+                    {subcontractCapacity ? formatCurrency(subcontractCapacity.reservedAmount) : '—'}
+                  </div>
+                  <div className="text-slate-400">Paid / Settled:</div>
+                  <div className="text-slate-200 font-mono text-right">
+                    {subcontractCapacity ? formatCurrency(subcontractCapacity.paidOrSettledAmount) : '—'}
+                  </div>
+                  <div className="text-slate-400">Contractor Remaining:</div>
+                  <div className="text-slate-200 font-mono text-right">
+                    {subcontractCapacity ? formatCurrency(subcontractCapacity.availableContractorCapacity) : '—'}
+                  </div>
+                  <div className="text-slate-400">CE Work Remaining:</div>
+                  <div className="text-slate-200 font-mono text-right">
+                    {subcontractCapacity ? formatCurrency(subcontractCapacity.availableCostEstimateCapacity) : '—'}
+                  </div>
+                  <div className="text-slate-400">Effective Available Capacity:</div>
+                  <div className="text-emerald-400 font-mono font-bold text-right">
+                    {subcontractCapacity ? formatCurrency(subcontractCapacity.effectiveAvailableCapacity) : '—'}
+                  </div>
+                </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2 text-[11px]">
                   <div className="text-slate-400">Zonal Office Available Balance:</div>
@@ -671,6 +802,12 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
                 </div>
               )}
             </div>
+
+            {reviewExceedsLoggedValue && (
+              <div role="status" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+                Advisory: Paid / Reserved ({formatCurrency(subcontractCapacity.consumedAmount)}) plus this approval amount ({formatCurrency(activeReviewAmount)}) exceeds current indicative logged work value ({formatCurrency(liveLoggedValue)}).
+              </div>
+            )}
 
             <FormattedCurrencyInput
               label="Approved Amount (₹)"

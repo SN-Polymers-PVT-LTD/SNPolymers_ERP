@@ -13,10 +13,11 @@ const captureTime = new Intl.DateTimeFormat('en-IN', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata'
 });
 const quantityFormat = new Intl.NumberFormat('en-IN', {
-  minimumFractionDigits: 2, maximumFractionDigits: 2
+  minimumFractionDigits: 2, maximumFractionDigits: 4
 });
 
-export default function SubcontractMeasurement({ measurement, submitted = false }) {
+export default function SubcontractMeasurement({ measurement, submitted = false, heading }) {
+  const title = heading || (submitted ? 'Submitted measurement' : 'Logged work progress');
   if (!measurement) {
     return submitted ? <p className="text-xs text-slate-400">No measurement recorded</p> : null;
   }
@@ -56,8 +57,8 @@ export default function SubcontractMeasurement({ measurement, submitted = false 
     : [[...periodRows, ...scopeRows]];
 
   return (
-    <section aria-label={submitted ? 'Submitted measurement' : 'Logged work progress'} className={`rounded-xl border border-emerald-500/20 bg-emerald-500/5 ${submitted ? 'space-y-3 p-4 sm:p-5' : 'space-y-2 p-3'}`}>
-      <h3 className="text-[10px] font-bold uppercase tracking-widest text-emerald-500">{submitted ? 'Submitted measurement' : 'Logged work progress'}</h3>
+    <section aria-label={title} className={`rounded-xl border border-emerald-500/20 bg-emerald-500/5 ${submitted ? 'space-y-3 p-4 sm:p-5' : 'space-y-2 p-3'}`}>
+      <h3 className="text-[10px] font-bold uppercase tracking-widest text-emerald-500">{title}</h3>
       {measurement.scope_unavailable_reason && (
         <p className="text-xs text-amber-400">
           {scopeMessages[measurement.scope_unavailable_reason] || 'Approved subcontract quantity is unavailable.'}

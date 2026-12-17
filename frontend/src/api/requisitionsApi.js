@@ -136,3 +136,6 @@ export const getIndianBanks = () =>
 
 export const getSubcontractRequisitionProgress = (params, signal) =>
   authApi.get('/requisitions/subcontract-work-context', { params, signal });
+
+export const getSubcontractRequisitionReview = (id, signal) =>
+  authApi.get(`/requisitions/${id}/subcontract-review`, { signal });

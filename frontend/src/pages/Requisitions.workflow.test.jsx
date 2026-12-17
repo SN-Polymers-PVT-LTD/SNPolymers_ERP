@@ -162,7 +162,7 @@ describe('Requisitions Workflow Tests', () => {
       ...requisitionsFixture[0], material_main_head: 'Sub Contractor',
       subcontract_measurement: {
         unit: 'm', work_period_from: '2025-12-01', work_period_to: '2025-12-15',
-        claimed_work_qty: '3.0000', period_logged_qty: '4.0000', total_logged_qty: '7.0000',
+        claimed_work_qty: '3.1255', period_logged_qty: '4.0000', total_logged_qty: '7.0000',
         approved_qty: '36.0000', cost_estimate_revision: 2, captured_at: '2025-12-15T10:00:00Z'
       }
     };
@@ -176,7 +176,7 @@ describe('Requisitions Workflow Tests', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Take Action/i }));
     const review = await screen.findByRole('region', { name: 'Submitted measurement' });
-    expect(within(review).getByText('3.00 m')).toBeInTheDocument();
+    expect(within(review).getByText('3.1255 m')).toBeInTheDocument();
     expect(within(review).getByText('7.00 m')).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('Close'));
 
@@ -184,6 +184,82 @@ describe('Requisitions Workflow Tests', () => {
     const details = await screen.findByRole('region', { name: 'Submitted measurement' });
     expect(within(details).getByText('2025-12-01 to 2025-12-15')).toBeInTheDocument();
     expect(within(details).getByText('4.00 m')).toBeInTheDocument();
+  });
+
+  it('shows canonical subcontract finance capacity, live progress, and advisory consumption warning in ActionModal', async () => {
+    const requisition = {
+      ...requisitionsFixture[0],
+      requisition_amount: 1500,
+      material_main_head: 'Sub Contractor',
+      subcontractor_id: 'contractor-1',
+      subcontract_work_id: 'work-1',
+      subcontract_measurement: {
+        unit: 'm',
+        work_period_from: '2025-12-01',
+        work_period_to: '2025-12-15',
+        claimed_work_qty: '5.0000',
+        period_logged_qty: '5.0000',
+        total_logged_qty: '10.0000',
+        approved_qty: '36.0000',
+        cost_estimate_revision: 2,
+        captured_at: '2025-12-15T10:00:00Z'
+      }
+    };
+
+    const getSpy = vi.spyOn(authApi, 'get');
+    renderPage(<Requisitions />, {
+      role: 'zo',
+      overrides: {
+        '/requisitions/req-501/subcontract-review': {
+          success: true,
+          capacity: {
+            approved_capacity: 4500,
+            reserved_amount: 200,
+            paid_or_settled_amount: 600,
+            consumed_amount: 800,
+            available_contractor_capacity: 3900,
+            available_cost_estimate_capacity: 3800,
+            effective_available_capacity: 3700
+          },
+          progress: {
+            unit: 'm',
+            approved_qty: '36.0000',
+            total_logged_qty: '10.0000',
+            period_logged_qty: '3.0000',
+            effective_unit_rate: '100.00',
+            total_logged_value: '1000.00',
+            period_logged_value: '300.00'
+          }
+        },
+        '/requisitions/req-501': { success: true, requisition },
+        '/requisitions': (url) => (url === '/requisitions' ? { success: true, requisitions: [requisition] } : undefined)
+      }
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: /Take Action/i }));
+
+    expect(await screen.findByRole('region', { name: 'Current live work progress' })).toBeInTheDocument();
+    expect(screen.getByText(/Logged work or approved scope has changed since this request was submitted/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Effective Available Capacity:/i)).toBeInTheDocument();
+    expect(screen.getByText(/₹\s*3,700\.00/)).toBeInTheDocument();
+
+    // consumed (800) + default req (1500) = 2300 > live logged value (1000) -> advisory shows
+    expect(screen.getByText(/Advisory: Paid \/ Reserved/i)).toBeInTheDocument();
+
+    // Entering explicit 0 preserves 0 rather than falling back to requisitionAmount (800 + 0 <= 1000)
+    const amountInput = screen.getByPlaceholderText('0.00');
+    fireEvent.change(amountInput, { target: { value: '0' } });
+    expect(screen.queryByText(/Advisory: Paid \/ Reserved/i)).not.toBeInTheDocument();
+
+    // Should use canonical capacity/context instead of coarse Main Head capacity
+    expect(getSpy.mock.calls.some(([url]) => String(url).includes('/requisitions/capacity'))).toBe(false);
+    expect(getSpy).toHaveBeenCalledWith('/requisitions/req-501/subcontract-review', {
+      signal: expect.any(AbortSignal)
+    });
+    expect(getSpy.mock.calls.some(([url]) =>
+      ['/requisitions/subcontract-finance-capacity', '/requisitions/subcontract-work-context'].includes(url)
+    )).toBe(false);
+    getSpy.mockRestore();
   });
 
   describe('ZO / HO Action Workflow (Approve & Hold)', () => {

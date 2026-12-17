@@ -1165,6 +1165,47 @@ async function getSubcontractFinanceCapacity(req, res) {
   }
 }
 
+async function getSubcontractRequisitionReview(req, res) {
+  const { id } = req.params;
+  if (!uuidRegex.test(id)) {
+    return res.status(400).json({ success: false, message: 'Invalid requisition ID.' });
+  }
+
+  try {
+    let query = supabase.from('requisitions')
+      .select('work_order_no, material_main_head, subcontractor_id, subcontract_work_id, subcontract_measurement')
+      .eq('requisition_id', id);
+    if (req.user.role === 'zo') {
+      query = query.eq('zo_user_id', req.user.mobile_number);
+    }
+    const { data: requisition, error } = await query.maybeSingle();
+    if (error) throw error;
+    if (!requisition) {
+      return res.status(404).json({ success: false, message: 'Requisition not found.' });
+    }
+
+    const { work_order_no, material_main_head, subcontractor_id, subcontract_work_id, subcontract_measurement } = requisition;
+    if (material_main_head !== 'Sub Contractor' || !subcontractor_id || !subcontract_work_id) {
+      return res.status(422).json({ success: false, message: 'Requisition has no canonical subcontract scope.' });
+    }
+    const [capacity, progressResult] = await Promise.all([
+      computeSubcontractFinanceCapacity(work_order_no, subcontractor_id, subcontract_work_id),
+      supabase.rpc('get_subcontract_requisition_progress', {
+        p_work_order_no: work_order_no,
+        p_subcontractor_id: subcontractor_id,
+        p_subcontract_work_id: subcontract_work_id,
+        p_work_period_from: subcontract_measurement?.work_period_from ?? null,
+        p_work_period_to: subcontract_measurement?.work_period_to ?? null
+      })
+    ]);
+    if (progressResult.error) throw progressResult.error;
+    return res.json({ success: true, capacity, progress: progressResult.data });
+  } catch (error) {
+    console.error('getSubcontractRequisitionReview failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to load subcontract review figures.' });
+  }
+}
+
 async function getSubcontractRequisitionProgress(req, res) {
   const { work_order_no, subcontractor_id, subcontract_work_id, work_period_from, work_period_to } = req.query;
   try {
@@ -1916,6 +1957,7 @@ module.exports = {
   getSubcontractorCapacity,
   getSubcontractFinanceCapacity,
   getSubcontractRequisitionProgress,
+  getSubcontractRequisitionReview,
   getSubcontractorLedger,
   getSubcontractorLedgerEntries,
   getSubcontractorRequisitions,
