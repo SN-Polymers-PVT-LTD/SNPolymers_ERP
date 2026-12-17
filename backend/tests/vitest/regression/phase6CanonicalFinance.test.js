@@ -138,6 +138,102 @@ describe('Phase 6 canonical subcontract finance', () => {
     expect(rows[0].beneficiary_id).toBeNull();
     expect(rows[0].subcontractor_id).toBe(f.contractorId);
     expect(rows[0].subcontract_work_id).toBe(f.workId);
+    expect(rows[0].subcontract_measurement).toBeNull();
+  });
+
+  test('captures an optional measurement once and preserves it through approval and settlement', async () => {
+    await client.query('BEGIN');
+    try {
+      const measured = await fixture(client, crypto.randomUUID().slice(0, 8));
+      const zoneOfficer = `${measured.actor}zo`;
+      await client.query(
+        "INSERT INTO public.authorised_users (mobile_number, display_name, role) VALUES ($1, 'Measurement ZO', 'zo')",
+        [zoneOfficer]
+      );
+      await client.query(
+        'INSERT INTO public.zo_balances (zo_user_id, available_balance) VALUES ($1, 200) ON CONFLICT (zo_user_id) DO UPDATE SET available_balance = EXCLUDED.available_balance',
+        [zoneOfficer]
+      );
+      const scope = [measured.workOrderNo, measured.contractorId, measured.workId];
+      const period = ['2000-01-02', '2000-01-02'];
+      const context = async () => (await client.query(
+        'SELECT public.get_subcontract_requisition_progress($1,$2,$3,$4,$5) AS progress', [...scope, ...period]
+      )).rows[0].progress;
+      expect(await context()).toMatchObject({
+        scope_unavailable_reason: 'INVALID_CONTRIBUTION_LINKS',
+        approved_qty: null,
+        effective_unit_rate: null, total_logged_value: null,
+        period_logged_qty: '0.0000'
+      });
+      await client.query(
+        `INSERT INTO public.cost_estimate_subcontract_contributions
+          (cost_estimate_item_id, subcontract_estimate_line_id, qty_contribution, amount_contribution, created_by)
+         SELECT i.item_id, l.line_id, l.qty, l.amount, $3
+         FROM public.project_cost_estimate_items i
+         CROSS JOIN public.project_subcontract_estimate_lines l
+         WHERE i.estimate_id = $1 AND l.subcontract_estimate_id = $2`,
+        [measured.ceId, measured.seId, measured.actor]
+      );
+      await client.query("SELECT set_config('app.subcontract_daily_work_write', 'on', true)");
+      await client.query(
+        `INSERT INTO public.subcontract_daily_work_entries
+          (work_order_no, subcontractor_id, subcontract_work_id, work_date, completed_qty, unit_snapshot,
+           last_saved_cost_estimate_id, last_saved_cost_estimate_revision, created_by, updated_by)
+         VALUES ($1, $2, $3, '2000-01-01', 2, 'Mtr', $4, 0, $5, $5),
+                ($1, $2, $3, '2000-01-02', 3.125, 'Mtr', $4, 0, $5, $5)`,
+        [...scope, measured.ceId, measured.actor]
+      );
+      const creation = `SELECT * FROM public.create_subcontract_requisition_with_measurement_secure(
+        $1, $2, 'CE', 1000, 'State', 'District', 'P6', 'Dept', 'P6 site', $3,
+        'Sub Contractor', 'p6-measured.pdf', 'p6-measured.pdf', 100, 'No', NULL,
+        'P6 bank', 'P6 remarks', 'Pending', $1, 'P6 Work', 'P6 Details',
+        NULL, NULL, NULL, NULL, NULL, NULL, $9, NULL, NULL, $4, $5, $6, $7, $8
+      )`;
+      const { rows: [request] } = await client.query(creation, [
+        measured.actor, measured.workOrderNo, `REQ-P6-MEAS-${crypto.randomUUID()}`,
+        measured.contractorId, measured.workId, ...period, '3.2500', zoneOfficer
+      ]);
+      const snapshot = request.subcontract_measurement;
+      expect(snapshot).toMatchObject({
+        work_period_from: period[0], work_period_to: period[1], claimed_work_qty: '3.2500',
+        unit: 'Mtr', approved_qty: '10.0000', total_logged_qty: '5.1250', period_logged_qty: '3.1250',
+        effective_unit_rate: '100.00', total_logged_value: '512.50', period_logged_value: '312.50',
+        cost_estimate_id: measured.ceId, cost_estimate_revision: 0, captured_at: expect.any(String)
+      });
+
+      const { rows: [{ progress: emptyDay }] } = await client.query(
+        'SELECT public.get_subcontract_requisition_progress($1,$2,$3,$4,$4) AS progress',
+        [...scope, '2000-01-03']
+      );
+      expect(emptyDay).toMatchObject({
+        period_logged_qty: '0.0000', period_logged_value: '0.00', total_logged_qty: '5.1250'
+      });
+
+      await client.query(
+        `UPDATE public.subcontract_daily_work_entries SET completed_qty = 4
+         WHERE work_order_no = $1 AND work_date = $2`, [measured.workOrderNo, period[0]]
+      );
+      expect(await context()).toMatchObject({ total_logged_qty: '6.0000', period_logged_qty: '4.0000', total_logged_value: '600.00' });
+
+      await client.query('SAVEPOINT bad_snapshot');
+      await expect(client.query(
+        'UPDATE public.requisitions SET subcontract_measurement = NULL WHERE requisition_id = $1',
+        [request.requisition_id]
+      )).rejects.toMatchObject({ code: 'SDW15' });
+      await client.query('ROLLBACK TO SAVEPOINT bad_snapshot');
+
+      await client.query("UPDATE public.requisitions SET requisition_status = 'Hold' WHERE requisition_id = $1", [request.requisition_id]);
+      await client.query("SELECT public.approve_requisition_transact($1, 100, $2, 'Approved')", [request.requisition_id, measured.actor]);
+      await client.query('SELECT public.select_zo_balance_payment_transact($1, $2)', [request.requisition_id, zoneOfficer]);
+      const { rows: [settled] } = await client.query(
+        'SELECT payment_status, subcontract_measurement FROM public.requisitions WHERE requisition_id = $1',
+        [request.requisition_id]
+      );
+      expect(settled.payment_status).toBe('PAID');
+      expect(settled.subcontract_measurement).toEqual(snapshot);
+    } finally {
+      await client.query('ROLLBACK');
+    }
   });
 
   test('canonical create atomically commits requisition and pending attachments', async () => {

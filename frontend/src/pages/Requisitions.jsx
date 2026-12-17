@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useId } from 'react';
 import { useAuth } from '../components/AuthContext';
 import { getProjects } from '../api/projectsApi';
 import { getEstimates, getEstimateById } from '../api/estimatesApi';
@@ -17,6 +17,7 @@ import {
   deleteGstBillPdf,
   getMainHeadCapacity,
   getSubcontractFinanceCapacity,
+  getSubcontractRequisitionProgress,
   getSubcontractorLedger,
   getIndianBanks
 } from '../api/requisitionsApi';
@@ -29,6 +30,9 @@ import { getReturnRequests } from '../api/fundReturnsApi';
 import { exportCombinedExpenditureSheet } from '../utils/exportHelpers';
 import ProjectBeneficiarySuggestions from '../components/requisitions/ProjectBeneficiarySuggestions';
 import ExportExpenditureModal from '../components/requisitions/ExportExpenditureModal';
+import SubcontractMeasurement from '../components/requisitions/SubcontractMeasurement';
+import { toScaledInt } from '../components/dailyProgress/subcontractor/subcontractQtyMath';
+import { getTodayIstDateString, isValidCalendarDate } from '../components/dailyProgress/subcontractor/subcontractQtyMath';
 import { Button, Input, FormattedCurrencyInput, TextArea, Select, Badge, Modal, Table, TableHeader, TableBody, TableRow, TableCell, SkeletonTable, SkeletonCard, Pagination } from '../components/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -39,6 +43,8 @@ const formatCurrency = (val) =>
 // Helper for date formatting
 const formatDate = (d) =>
   d ? new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+
+const emptyMeasurement = { from: '', to: '', claimed: '' };
 
 // Colored status badge component
 const StatusBadge = ({ status }) => {
@@ -294,6 +300,9 @@ const RequisitionDetailModal = ({ reqId, onClose, user, onCancelClick }) => {
               </div>
             ))}
           </div>
+          {requisition.material_main_head === 'Sub Contractor' && (
+            <SubcontractMeasurement submitted measurement={requisition.subcontract_measurement} />
+          )}
         </div>
 
         {/* Right Side: Document Previews */}
@@ -514,6 +523,9 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
       )}
 
       <form id="workflow-action-form" onSubmit={handleSubmit} className="space-y-4 text-left">
+        {requisition.material_main_head === 'Sub Contractor' && (
+          <SubcontractMeasurement submitted measurement={requisition.subcontract_measurement} />
+        )}
         {/* Read-Only Info */}
         <div className="grid grid-cols-2 gap-3.5 bg-white/[0.01] border border-white/5 p-4 rounded-2xl">
           <div>
@@ -839,6 +851,37 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
   const [materialDetails, setMaterialDetails] = useState('');
   const [subcontractorId, setSubcontractorId] = useState('');
   const [subcontractWorkId, setSubcontractWorkId] = useState('');
+  const [measurement, setMeasurement] = useState(emptyMeasurement);
+  const todayIst = getTodayIstDateString();
+  const { from: periodFrom, to: periodTo, claimed: claimedQty } = measurement;
+  const hasPeriod = Boolean(periodFrom || periodTo);
+  const validPeriod = !hasPeriod || (
+    isValidCalendarDate(periodFrom) && isValidCalendarDate(periodTo) &&
+    periodFrom <= periodTo && periodTo <= todayIst
+  );
+  const hasSubcontractScope = materialHead === 'Sub Contractor' &&
+    Boolean(selectedWO && subcontractorId && subcontractWorkId);
+  const progressPeriodFrom = validPeriod && periodFrom ? periodFrom : undefined;
+  const progressPeriodTo = validPeriod && periodTo ? periodTo : undefined;
+  const progressQuery = useQuery({
+    queryKey: ['subcontract-requisition-progress', selectedWO, subcontractorId, subcontractWorkId, progressPeriodFrom, progressPeriodTo],
+    queryFn: async ({ signal }) => (await getSubcontractRequisitionProgress({
+      work_order_no: selectedWO,
+      subcontractor_id: subcontractorId,
+      subcontract_work_id: subcontractWorkId,
+      work_period_from: progressPeriodFrom,
+      work_period_to: progressPeriodTo
+    }, signal)).data.progress,
+    enabled: hasSubcontractScope && validPeriod,
+    staleTime: 0,
+    refetchOnWindowFocus: true
+  });
+  const claimWarningId = useId();
+  const periodLoggedQty = progressQuery.data?.period_logged_qty;
+  const loggedUnits = toScaledInt(periodLoggedQty);
+  const claimedUnits = /^\d{1,14}(\.\d{1,4})?$/.test(claimedQty.trim()) ? toScaledInt(claimedQty) : null;
+  const claimExceedsLogged = hasPeriod && validPeriod && progressQuery.isSuccess && !progressQuery.isFetching &&
+    claimedUnits != null && loggedUnits != null && claimedUnits > loggedUnits;
   const [reqAmount, setReqAmount] = useState('');
   const [gstBill, setGstBill] = useState('No');
   const [bankDetails, setBankDetails] = useState('');
@@ -975,6 +1018,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
   useEffect(() => {
     setSubcontractorId('');
     setSubcontractWorkId('');
+    setMeasurement(emptyMeasurement);
     setMaterialSubHead('');
     setMaterialDetails('');
   }, [selectedWO]);
@@ -1393,6 +1437,14 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
         setError('Please select a canonical subcontractor and subcontract work item.');
         return;
       }
+      if (!validPeriod) {
+        setError('Provide both work dates in order, through today in IST.');
+        return;
+      }
+      if (claimedQty.trim() && !/^\d{1,14}(\.\d{1,4})?$/.test(claimedQty.trim())) {
+        setError('Claimed quantity must be nonnegative with up to four decimal places.');
+        return;
+      }
       if (subcontractorCapacityMetrics && Number(reqAmount) > subcontractorCapacityMetrics.effectiveAvailableCapacity) {
         setError(`Requisition Amount exceeds the effective subcontract finance capacity (₹${subcontractorCapacityMetrics.effectiveAvailableCapacity.toLocaleString('en-IN')}).`);
         return;
@@ -1450,6 +1502,11 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
         material_details: materialHead === 'Sub Contractor' ? materialDetails.trim() : undefined,
         subcontractor_id: materialHead === 'Sub Contractor' ? subcontractorId : undefined,
         subcontract_work_id: materialHead === 'Sub Contractor' ? subcontractWorkId : undefined,
+        ...(materialHead === 'Sub Contractor' && {
+          work_period_from: periodFrom || undefined,
+          work_period_to: periodTo || undefined,
+          claimed_work_qty: claimedQty.trim() || undefined
+        }),
         requisition_pdf_attachment_id: requisitionPdfAttachmentId,
         original_filename: requisitionPdf?.name || null,
         requisition_amount: Number(reqAmount),
@@ -1696,6 +1753,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
               setMaterialDetails('');
               setSubcontractorId('');
               setSubcontractWorkId('');
+              setMeasurement(emptyMeasurement);
             }}
             required
             disabled={submitting || isLifecycleBlocked}
@@ -1721,6 +1779,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                   const newSubId = e.target.value;
                   setSubcontractorId(newSubId);
                   setSubcontractWorkId('');
+                  setMeasurement(emptyMeasurement);
                   setMaterialSubHead('');
                   setMaterialDetails('');
                 }}
@@ -1747,6 +1806,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                 onChange={(e) => {
                   const workId = e.target.value;
                   setSubcontractWorkId(workId);
+                  setMeasurement(emptyMeasurement);
                   const work = availableSubcontractWorks.find((w) => w.id === workId);
                   if (work) {
                     setMaterialSubHead(work.sub_head);
@@ -1869,6 +1929,33 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                 <p className="text-[9px] text-red-400">Failed to load capacity details.</p>
               )}
             </div>
+          )}
+
+          {hasSubcontractScope && (
+            <section aria-label="Optional work measurement" className="space-y-3 rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-4">
+              <h3 className="text-[10px] font-bold uppercase tracking-widest text-indigo-400">Work measurement (optional)</h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Input label="Work period from" size="sm" type="date" value={periodFrom} max={todayIst} disabled={submitting}
+                  onChange={(e) => setMeasurement({ ...measurement, from: e.target.value })} />
+                <Input label="Work period to" size="sm" type="date" value={periodTo} max={todayIst} disabled={submitting}
+                  onChange={(e) => setMeasurement({ ...measurement, to: e.target.value })} />
+                <Input label="Claimed quantity" size="sm" type="text" inputMode="decimal" value={claimedQty} disabled={submitting}
+                  aria-describedby={claimExceedsLogged ? claimWarningId : undefined}
+                  onChange={(e) => setMeasurement({ ...measurement, claimed: e.target.value })} />
+              </div>
+              {claimExceedsLogged && (
+                <p id={claimWarningId} role="status" className="text-xs text-amber-700 dark:text-amber-300">
+                  Claimed quantity exceeds the {String(periodLoggedQty).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')}
+                  {progressQuery.data.unit && ` ${progressQuery.data.unit}`} logged for the selected dates.
+                </p>
+              )}
+              {!validPeriod && <p role="alert" className="text-xs text-red-400">Provide both work dates in order, through today in IST.</p>}
+              {progressQuery.isFetching && <p role="status" className="text-xs text-slate-400">Loading logged work…</p>}
+              {progressQuery.isError && <p role="status" className="text-xs text-amber-400">Logged work is temporarily unavailable.</p>}
+              {validPeriod && !progressQuery.isFetching && !progressQuery.isError && (
+                <SubcontractMeasurement measurement={progressQuery.data} />
+              )}
+            </section>
           )}
 
           {/* Subcontractor Ledger Balance Display */}

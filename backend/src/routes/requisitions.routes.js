@@ -12,6 +12,7 @@ const {
   getMainHeadCapacity,
   getSubcontractorCapacity,
   getSubcontractFinanceCapacity,
+  getSubcontractRequisitionProgress,
   getSubcontractorLedger,
   getSubcontractorLedgerEntries,
   getSubcontractorRequisitions,
@@ -33,6 +34,7 @@ const requireRole = require('../middleware/requireRole');
 const validateRequest = require('../middleware/validateRequest');
 const {
   createRequisitionSchema,
+  getSubcontractRequisitionProgressSchema,
   actOnRequisitionSchema,
   cancelRequisitionSchema,
   adjustSubcontractorBalanceSchema,
@@ -66,6 +68,7 @@ router.get('/', requireRole(readerRoles), getRequisitions);
 router.get('/capacity', requireRole(readerRoles), getMainHeadCapacity);
 router.get('/subcontractor-capacity', requireRole(readerRoles), getSubcontractorCapacity);
 router.get('/subcontract-finance-capacity', requireRole(readerRoles), getSubcontractFinanceCapacity);
+router.get('/subcontract-work-context', requireRole(readerRoles), validateRequest(getSubcontractRequisitionProgressSchema), getSubcontractRequisitionProgress);
 router.get('/subcontractor-ledger/entries', requireRole(readerRoles), getSubcontractorLedgerEntries);
 router.get('/subcontractor-ledger/requisitions', requireRole(readerRoles), getSubcontractorRequisitions);
 router.get('/subcontractor-ledger', requireRole(readerRoles), getSubcontractorLedger);

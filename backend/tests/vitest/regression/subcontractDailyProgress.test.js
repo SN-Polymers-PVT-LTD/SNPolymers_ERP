@@ -7,6 +7,7 @@ const { supabase } = require('../../../src/db/supabase');
 const { createPgClient } = require('../../../scripts/lib/pg-connect');
 const { requireLocalSupabase } = require('../../helpers/requireLocalSupabase');
 const { loginTestUser } = require('../../helpers/authFlow');
+const { getActiveTestBankId, validRequisitionBeneficiary } = require('../../helpers/requisitionTestFixtures');
 const { getTodayIstDateString } = require('../../../src/validation/dailyProgress.schema');
 
 function requestAppJson(method, path, { cookie, body } = {}) {
@@ -877,5 +878,69 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
       await lockOwner.end();
     }
   }, 30000);
+
+  test('checks progress access and freezes the measurement through the requisition API', async () => {
+    const date = '2000-01-02';
+    const scope = { work_order_no: woMain, subcontractor_id: contractorAId, subcontract_work_id: workMainId };
+    const period = { work_period_from: date, work_period_to: date };
+    const cookieFor = (user) => `accessToken=${user.cookies.accessToken}`;
+    const cookie = cookieFor(je3);
+    const path = '/api/v1/auth/requisitions';
+    const progressPath = `${path}/subcontract-work-context?${new URLSearchParams({ ...scope, ...period })}`;
+    const saved = await requestAppJson('PUT', '/api/v1/auth/daily-progress/subcontractor/entry', {
+      cookie,
+      body: {
+        work_order_no: woMain, work_date: date,
+        expected_cost_estimate_id: costEstimateId, expected_cost_estimate_revision: 4,
+        entries: [{ subcontractor_id: contractorAId, subcontract_work_id: workMainId, completed_qty: '2.1250' }]
+      }
+    });
+    expect(saved.statusCode).toBe(200);
+
+    expect((await requestAppJson('GET', progressPath, { cookie: cookieFor(jeUnrelated) })).statusCode).toBe(403);
+    const context = await requestAppJson('GET', progressPath, { cookie });
+    expect(context.statusCode).toBe(200);
+    expect(context.body.progress).toMatchObject({
+      period_logged_qty: '2.1250', approved_qty: '1000.0000', unit: 'm', cost_estimate_revision: 4
+    });
+
+    const { data: attachment, error } = await supabase.from('requisition_attachments').insert({
+      bucket: 'requisition-pdfs', storage_path: `measurement/${suffix}.pdf`,
+      kind: 'requisition_pdf', status: 'pending', uploaded_by: je3.mobile.canonical
+    }).select('attachment_id').single();
+    expect(error).toBeNull();
+    const body = {
+      ...scope, ...period, requisition_no: `REQ-SDW-MEAS-${suffix}`,
+      material_main_head: 'Sub Contractor', claimed_work_qty: '2.0000',
+      requisition_pdf_attachment_id: attachment.attachment_id,
+      original_filename: 'requisition.pdf', requisition_amount: 1, gst_bill: 'No',
+      ...validRequisitionBeneficiary(await getActiveTestBankId(supabase))
+    };
+    for (const invalid of [
+      { work_period_to: null },
+      { claimed_work_qty: '2.00001' },
+      { material_main_head: 'Electrical' }
+    ]) {
+      expect((await requestAppJson('POST', path, { cookie, body: { ...body, ...invalid } })).statusCode).toBe(400);
+    }
+
+    const created = await requestAppJson('POST', path, {
+      cookie, body: { ...body, subcontract_measurement: { period_logged_qty: '9999' } }
+    });
+    expect(created.statusCode, JSON.stringify(created.body)).toBe(201);
+    const { requisition } = created.body;
+    expect(requisition.subcontract_measurement).toMatchObject({
+      ...period, claimed_work_qty: '2.0000', period_logged_qty: '2.1250',
+      total_logged_qty: context.body.progress.total_logged_qty, cost_estimate_id: costEstimateId
+    });
+    const { error: forgery } = await supabase.from('requisitions')
+      .update({ subcontract_measurement: { period_logged_qty: '9999' } })
+      .eq('requisition_id', requisition.requisition_id);
+    expect(forgery?.code).toBe('SDW15');
+
+    const details = await requestAppJson('GET', `${path}/${requisition.requisition_id}`, { cookie: cookieFor(zo1) });
+    expect(details.statusCode).toBe(200);
+    expect(details.body.requisition.subcontract_measurement).toEqual(requisition.subcontract_measurement);
+  });
 
 });

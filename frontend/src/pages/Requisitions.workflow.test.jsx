@@ -22,7 +22,7 @@ describe('Requisitions Workflow Tests', () => {
     vi.clearAllMocks();
   });
 
-  async function fillJeRequisitionForm() {
+  async function fillJeRequisitionForm(materialHead = 'Electrical') {
     fireEvent.click(await screen.findByRole('button', { name: /New Requisition/i }));
     const modal = (await screen.findByRole('heading', { name: /Create Requisition/i })).closest('.glass-panel');
     fireEvent.click(within(modal).getByRole('button', { name: /Next Step/i }));
@@ -30,7 +30,7 @@ describe('Requisitions Workflow Tests', () => {
     fireEvent.click(within(modal).getByRole('button', { name: /Next Step/i }));
     fireEvent.change(within(modal).getByPlaceholderText('e.g. REQ-WO-001'), { target: { value: 'REQ-WO-99' } });
     await waitFor(() => expect(within(modal).getByLabelText(/Material Main Head/i).options.length).toBeGreaterThan(1));
-    fireEvent.change(within(modal).getByLabelText(/Material Main Head/i), { target: { value: 'Electrical' } });
+    fireEvent.change(within(modal).getByLabelText(/Material Main Head/i), { target: { value: materialHead } });
     const upload = modal.querySelector('input[type="file"]');
     fireEvent.change(upload, { target: { files: [new File(['%PDF-1.4'], 'REQ-WO-99.pdf', { type: 'application/pdf' })] } });
     await within(modal).findByText('REQ-WO-99.pdf');
@@ -104,6 +104,86 @@ describe('Requisitions Workflow Tests', () => {
       expect(readLocation()).toContain('unrelated=keep');
       expect(readLocation()).not.toContain('create=');
     });
+  });
+
+  it('shows logged period progress and submits only the optional measurement inputs', async () => {
+    const estimate = estimatesFixture[0];
+    renderPage(<Requisitions />, {
+      role: 'je',
+      overrides: {
+        '/estimates/est-cost-1': { success: true, items: [{ ...estimate.items[0], material_main_head: 'Sub Contractor' }] },
+        '/estimates': { success: true, estimates: [estimate] },
+        '/requisitions/indian-banks': { success: true, indianBanks: indianBanksFixture },
+        '/requisitions/subcontractor-ledger': { success: true, contractors: [{
+          subcontractor_id: 'contractor-1', subcontractor_name: 'Pipeline Contractor',
+          scopes: [{ work_order_no: 'WO-101', works: [{
+            subcontract_work_id: 'work-1', sub_head: 'Pipeline', material_details: 'Laying', unit: 'm'
+          }] }]
+        }] },
+        '/requisitions/subcontract-finance-capacity': { success: true, capacity: { effective_available_capacity: 400000 } },
+        '/requisitions/subcontract-work-context': { success: true, progress: {
+          unit: 'm', approved_qty: '36.0000', total_logged_qty: '16.0000', period_logged_qty: '5.0000',
+          effective_unit_rate: '125.00', total_logged_value: '2000.00', period_logged_value: '625.00'
+        } }
+      }
+    });
+    interceptApiCall(authApi, 'post', '/requisitions/upload/requisition-pdf', {
+      response: { storagePath: 'test/path.pdf', attachmentId: 'attachment-99', signedUrl: 'https://example.test/path.pdf' }
+    });
+    const create = interceptApiCall(authApi, 'post', (url) => url === '/requisitions', { response: { success: true } });
+    const modal = await fillJeRequisitionForm('Sub Contractor');
+    await within(modal).findByRole('option', { name: 'Pipeline Contractor' });
+    fireEvent.change(within(modal).getByRole('combobox', { name: /^Subcontractor/ }), { target: { value: 'contractor-1' } });
+    fireEvent.change(within(modal).getByRole('combobox', { name: /^Subcontract Work/ }), { target: { value: 'work-1' } });
+    fireEvent.change(await within(modal).findByLabelText('Work period from'), { target: { value: '2025-12-01' } });
+    fireEvent.change(within(modal).getByLabelText('Work period to'), { target: { value: '2025-12-15' } });
+    fireEvent.change(within(modal).getByLabelText('Claimed quantity'), { target: { value: '0' } });
+    expect(await within(modal).findByText('5.00 m')).toBeInTheDocument();
+    expect(within(modal).getByText('₹125.00 / m')).toBeInTheDocument();
+    expect(within(modal).getByText('₹625.00')).toBeInTheDocument();
+    expect(within(modal).getByText('₹2,000.00')).toBeInTheDocument();
+    const claimed = within(modal).getByLabelText('Claimed quantity');
+    fireEvent.change(claimed, { target: { value: '5.0000' } });
+    expect(within(modal).queryByText(/Claimed quantity exceeds/)).not.toBeInTheDocument();
+    fireEvent.change(claimed, { target: { value: '5.0001' } });
+    expect(within(modal).getByText('Claimed quantity exceeds the 5 m logged for the selected dates.')).toBeInTheDocument();
+    fireEvent.submit(modal.querySelector('#requisition-creation-form'));
+    assertApiCalledWith(create, {
+      url: '/requisitions',
+      partialBody: {
+        work_period_from: '2025-12-01', work_period_to: '2025-12-15', claimed_work_qty: '5.0001',
+        subcontractor_id: 'contractor-1', subcontract_work_id: 'work-1'
+      }
+    });
+  });
+
+  it('shows the submitted measurement in workflow review and requisition details', async () => {
+    const requisition = {
+      ...requisitionsFixture[0], material_main_head: 'Sub Contractor',
+      subcontract_measurement: {
+        unit: 'm', work_period_from: '2025-12-01', work_period_to: '2025-12-15',
+        claimed_work_qty: '3.0000', period_logged_qty: '4.0000', total_logged_qty: '7.0000',
+        approved_qty: '36.0000', cost_estimate_revision: 2, captured_at: '2025-12-15T10:00:00Z'
+      }
+    };
+    renderPage(<Requisitions />, {
+      role: 'zo',
+      overrides: {
+        '/requisitions/req-501': { success: true, requisition },
+        '/requisitions': (url) => url === '/requisitions' ? { success: true, requisitions: [requisition] } : undefined
+      }
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: /Take Action/i }));
+    const review = await screen.findByRole('region', { name: 'Submitted measurement' });
+    expect(within(review).getByText('3.00 m')).toBeInTheDocument();
+    expect(within(review).getByText('7.00 m')).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('Close'));
+
+    fireEvent.click(await screen.findByRole('button', { name: /View Details/i }));
+    const details = await screen.findByRole('region', { name: 'Submitted measurement' });
+    expect(within(details).getByText('2025-12-01 to 2025-12-15')).toBeInTheDocument();
+    expect(within(details).getByText('4.00 m')).toBeInTheDocument();
   });
 
   describe('ZO / HO Action Workflow (Approve & Hold)', () => {

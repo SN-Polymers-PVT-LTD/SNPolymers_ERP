@@ -47,6 +47,9 @@ async function createRequisition(req, res) {
     material_details,
     subcontractor_id,
     subcontract_work_id,
+    work_period_from,
+    work_period_to,
+    claimed_work_qty,
     requisition_pdf_attachment_id,
     gst_bill_pdf_attachment_id,
     original_filename,
@@ -291,7 +294,12 @@ async function createRequisition(req, res) {
     const resolvedBeneficiaryId = upsertedBeneficiaryId || beneficiary_id || null;
 
     // 5. Call the transactional RPC create_requisition_secure to insert atomically with lock and budget check
-    const rpcName = material_main_head.trim() === 'Sub Contractor' ? 'create_subcontract_requisition_secure' : 'create_requisition_secure';
+    const isSubcontract = material_main_head.trim() === 'Sub Contractor';
+    const hasMeasurement = isSubcontract && (work_period_from != null || claimed_work_qty != null);
+    let rpcName = 'create_requisition_secure';
+    if (isSubcontract) {
+      rpcName = hasMeasurement ? 'create_subcontract_requisition_with_measurement_secure' : 'create_subcontract_requisition_secure';
+    }
     const rpcPayload = {
       p_requester_user_id: req.user.mobile_number,
       p_work_order_no: work_order_no.trim(),
@@ -325,9 +333,14 @@ async function createRequisition(req, res) {
       p_requisition_pdf_attachment_id: requisition_pdf_attachment_id,
       p_gst_bill_pdf_attachment_id: gst_bill === 'Yes' ? gst_bill_pdf_attachment_id : null
     };
-    if (rpcName === 'create_subcontract_requisition_secure') {
+    if (isSubcontract) {
       rpcPayload.p_subcontractor_id = subcontractor_id;
       rpcPayload.p_subcontract_work_id = subcontract_work_id;
+    }
+    if (hasMeasurement) {
+      rpcPayload.p_work_period_from = work_period_from ?? null;
+      rpcPayload.p_work_period_to = work_period_to ?? null;
+      rpcPayload.p_claimed_work_qty = claimed_work_qty ?? null;
     }
     const { data: newReq, error: rpcError } = await supabase.rpc(rpcName, rpcPayload);
 
@@ -369,7 +382,7 @@ async function createRequisition(req, res) {
           message: 'material_sub_head and material_details are required for a Sub Contractor requisition.'
         });
       }
-      if (['P4B70', 'P4B71', 'P4B72', 'P6F01', 'P6F02', 'P6F05'].includes(rpcError.code)) {
+      if (['P4B70', 'P4B71', 'P4B72', 'P6F01', 'P6F02', 'P6F05', 'SDW15'].includes(rpcError.code)) {
         return res.status(422).json({ success: false, code: rpcError.code, message: rpcError.message });
       }
       if (rpcError.code === 'EST02' || rpcError.code === 'EST01') {
@@ -1152,6 +1165,29 @@ async function getSubcontractFinanceCapacity(req, res) {
   }
 }
 
+async function getSubcontractRequisitionProgress(req, res) {
+  const { work_order_no, subcontractor_id, subcontract_work_id, work_period_from, work_period_to } = req.query;
+  try {
+    const allowed = await visibleWorkOrders(req.user);
+    if (allowed !== null && !allowed.includes(work_order_no)) {
+      return res.status(403).json({ success: false, message: 'You are not assigned to this Work Order.' });
+    }
+
+    const { data, error } = await supabase.rpc('get_subcontract_requisition_progress', {
+      p_work_order_no: work_order_no,
+      p_subcontractor_id: subcontractor_id,
+      p_subcontract_work_id: subcontract_work_id,
+      p_work_period_from: work_period_from ?? null,
+      p_work_period_to: work_period_to ?? null
+    });
+    if (error) throw error;
+    return res.json({ success: true, progress: data });
+  } catch (error) {
+    console.error(`getSubcontractRequisitionProgress failed: ${error.message}`);
+    return res.status(500).json({ success: false, message: 'Failed to load subcontract work progress.' });
+  }
+}
+
 /**
  * GET /api/v1/auth/requisitions/subcontractor-ledger
  * Browse view over subcontractor_balances (047_subcontractor_ledger.sql) —
@@ -1879,6 +1915,7 @@ module.exports = {
   getMainHeadCapacity,
   getSubcontractorCapacity,
   getSubcontractFinanceCapacity,
+  getSubcontractRequisitionProgress,
   getSubcontractorLedger,
   getSubcontractorLedgerEntries,
   getSubcontractorRequisitions,

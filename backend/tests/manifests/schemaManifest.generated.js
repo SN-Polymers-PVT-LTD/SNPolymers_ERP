@@ -4830,6 +4830,12 @@ module.exports = {
           "udtName": "uuid",
           "nullable": true,
           "default": null
+        },
+        "subcontract_measurement": {
+          "type": "jsonb",
+          "udtName": "jsonb",
+          "nullable": true,
+          "default": null
         }
       }
     },
