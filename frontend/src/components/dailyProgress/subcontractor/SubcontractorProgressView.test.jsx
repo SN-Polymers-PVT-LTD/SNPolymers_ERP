@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import SubcontractorProgressView from './SubcontractorProgressView';
 import * as dailyProgressApi from '../../../api/dailyProgressApi';
+import * as subcontractDailyExport from '../../../utils/subcontractDailyExport';
 import { ModalProvider } from '../../ModalContext';
 import { ThemeProvider } from '../../ThemeContext';
 
@@ -560,5 +561,51 @@ describe('SubcontractorProgressView', () => {
     expect(screen.queryByRole('button', { name: /WO: WO-101/i })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /WO: WO-103/i }));
     expect(onSelectWO).toHaveBeenCalledWith('WO-103');
+  });
+
+  it('exports all subcontractor daily work across all dates to Excel from the Export Excel button', async () => {
+    const exportSpy = vi
+      .spyOn(subcontractDailyExport, 'exportSubcontractorDailyWorkToExcel')
+      .mockResolvedValue({ filename: 'Subcontractor_Daily_Work_WO-101_All_Dates_2026-12-15.xlsx', exportedCount: 2 });
+
+    dailyProgressApi.getSubcontractorDailyEntry.mockResolvedValue({
+      data: { success: true, entry: makeEntry() }
+    });
+    dailyProgressApi.getSubcontractorDailyHistory.mockResolvedValue({
+      data: {
+        success: true,
+        work_order_no: 'WO-101',
+        rows: [
+          { id: 'h-1', work_date: '2025-05-01', subcontractor_id: 'sub-1', subcontract_work_id: 'work-1', completed_qty: '4.0000' },
+          { id: 'h-2', work_date: '2026-12-10', subcontractor_id: 'sub-1', subcontract_work_id: 'work-1', completed_qty: '10.0000' }
+        ],
+        pagination: { page: 1, limit: 100, total: 2, totalPages: 1 }
+      }
+    });
+
+    renderView({ userRole: 'je' });
+    await waitFor(() => expect(screen.getByText('Apex Builders')).toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: /Export Excel/i }));
+
+    await waitFor(() => {
+      expect(dailyProgressApi.getSubcontractorDailyHistory).toHaveBeenCalledWith({
+        work_order_no: 'WO-101',
+        page: 1,
+        limit: 100
+      });
+      expect(exportSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workOrderNo: 'WO-101',
+          historyRows: expect.arrayContaining([
+            expect.objectContaining({ id: 'h-1' }),
+            expect.objectContaining({ id: 'h-2' })
+          ])
+        })
+      );
+      expect(screen.getByText(/Exported 2 daily work rows across all dates for WO-101/i)).toBeInTheDocument();
+    });
+
+    exportSpy.mockRestore();
   });
 });

@@ -2,8 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getSubcontractorDailyEntry,
+  getSubcontractorDailyHistory,
   saveSubcontractorDailyEntry
 } from '../../../api/dailyProgressApi';
+import {
+  exportSubcontractorDailyWorkToExcel,
+  fetchAllSubcontractorDailyHistory
+} from '../../../utils/subcontractDailyExport';
 import {
   Badge,
   Button,
@@ -53,6 +58,8 @@ const SubcontractorProgressView = ({
   const [draftSession, setDraftSession] = useState(null);
   const [explicitConflict, setExplicitConflict] = useState(null);
   const [saveFeedback, setSaveFeedback] = useState(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState(null);
   const [pendingTransition, setPendingTransition] = useState(null);
   const [revokedWorkOrder, setRevokedWorkOrder] = useState(null);
   const accessRevoked = revokedWorkOrder === activeWONo;
@@ -62,6 +69,7 @@ const SubcontractorProgressView = ({
     setDraftSession((prev) => (prev && prev.contextKey === contextKey ? prev : null));
     setExplicitConflict(null);
     setSaveFeedback(null);
+    setExportFeedback(null);
     setDateInputError('');
   }, [contextKey]);
 
@@ -379,6 +387,32 @@ const SubcontractorProgressView = ({
     });
   };
 
+  const handleExportExcel = async () => {
+    if (!activeWONo || exporting) return;
+    setExporting(true);
+    setExportFeedback(null);
+    try {
+      const historyRows = await fetchAllSubcontractorDailyHistory(
+        getSubcontractorDailyHistory,
+        activeWONo
+      );
+      const result = await exportSubcontractorDailyWorkToExcel({
+        workOrderNo: activeWONo,
+        historyRows,
+        entryContext: serverEntry
+      });
+      setExportFeedback({
+        success: `Exported ${result.exportedCount} daily work row${result.exportedCount === 1 ? '' : 's'} across all dates for ${activeWONo}.`
+      });
+    } catch (err) {
+      setExportFeedback({
+        error: err?.response?.data?.message || err?.message || 'Failed to export subcontractor daily work.'
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const todayIst = getTodayIstDateString();
   const ceInfo = serverEntry?.cost_estimate || serverEntry?.latest_cost_estimate;
 
@@ -387,7 +421,7 @@ const SubcontractorProgressView = ({
       {/* Top WO Selector, Date Picker & Metadata Strip */}
       <div className="glass-panel p-5 rounded-3xl border border-white/5 space-y-5">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-          <div className="md:col-span-6">
+          <div className="md:col-span-5">
             <Select
               label="Work Order"
               size="md"
@@ -411,7 +445,7 @@ const SubcontractorProgressView = ({
             </Select>
           </div>
 
-          <div className="md:col-span-4">
+          <div className="md:col-span-3">
             <Input
               type="date"
               label="Work Date (IST)"
@@ -423,7 +457,7 @@ const SubcontractorProgressView = ({
             />
           </div>
 
-          <div className="md:col-span-2 flex flex-wrap md:justify-end gap-2">
+          <div className="md:col-span-4 flex flex-wrap md:justify-end gap-2">
             {activeWONo && (
               <Button
                 variant="ghost"
@@ -445,6 +479,18 @@ const SubcontractorProgressView = ({
             >
               Today (IST)
             </Button>
+            {activeWONo && !accessDenied && (
+              <Button
+                variant="success"
+                size="sm"
+                loading={exporting}
+                disabled={exporting}
+                onClick={handleExportExcel}
+                title="Export all subcontractor daily work across all dates for this Work Order"
+              >
+                Export Excel
+              </Button>
+            )}
           </div>
         </div>
 
@@ -515,6 +561,29 @@ const SubcontractorProgressView = ({
           </div>
         )}
       </div>
+
+      {exportFeedback?.error && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-200 flex items-center justify-between gap-2.5"
+        >
+          <span>{exportFeedback.error}</span>
+          <Button variant="ghost" size="xs" onClick={() => setExportFeedback(null)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
+      {exportFeedback?.success && (
+        <div
+          role="status"
+          className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs text-emerald-200 flex items-center justify-between gap-2.5"
+        >
+          <span>{exportFeedback.success}</span>
+          <Button variant="ghost" size="xs" onClick={() => setExportFeedback(null)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
 
       {!activeWONo ? (
         <SubcontractorWorkOrderCards
