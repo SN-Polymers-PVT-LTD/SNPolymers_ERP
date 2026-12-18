@@ -141,7 +141,8 @@ describe('subcontractor multi-work requisition and release ledger export contrac
       material_details: '2 subcontract work items',
       subcontractor: { subcontractor_name: 'Apex Infra Solutions' },
       work_lines: [
-        { subcontract_work_master: { sub_head: 'Civil', material_details: 'Excavation' } },
+        { subcontract_work_master: { sub_head: 'Civil', material_details: 'Excavation' },
+          measurement: { claimed_work_qty: '3.1250', unit: 'm³' } },
         { subcontract_work_master: { sub_head: 'Plumbing', material_details: 'CPVC Pipe' } }
       ],
       requisition_status: 'Approved',
@@ -153,6 +154,7 @@ describe('subcontractor multi-work requisition and release ledger export contrac
 
     expect(row[3]).toBe('Apex Infra Solutions');
     expect(row[4]).toBe('Civil (Excavation), Plumbing (CPVC Pipe)');
+    expect(row[fullLedgerRequisitionHeaders.indexOf('Claimed Quantity')]).toBe('Civil — Excavation: 3.1250 m³');
   });
 
   test('exportSubcontractorRequisitionsToExcel writes canonical subcontractor name and work_lines scope', async () => {
