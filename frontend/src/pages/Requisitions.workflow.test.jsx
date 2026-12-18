@@ -212,6 +212,37 @@ describe('Requisitions Workflow Tests', () => {
     expect(within(details).getByText('4.00 m')).toBeInTheDocument();
   });
 
+  it('shows the assigned ZO balance once alongside individual work capacities', async () => {
+    const requisition = {
+      ...requisitionsFixture[0], material_main_head: 'Sub Contractor',
+      subcontractor_id: 'contractor-1', subcontract_work_id: 'work-1', zo_user_id: 'zo-1'
+    };
+    renderPage(<Requisitions />, {
+      role: 'zo',
+      overrides: {
+        zonalBalances: [
+          { zo_user_id: 'zo-other', available_balance: 9876 },
+          { zo_user_id: 'zo-1', available_balance: 1234 }
+        ],
+        '/requisitions/req-501/subcontract-review': { success: true, work_lines: [
+          { id: 'line-1', requested_amount: 200, capacity: { effective_available_capacity: 500 },
+            subcontract_work_master: { sub_head: 'Pipeline' } },
+          { id: 'line-2', requested_amount: 100, capacity: { effective_available_capacity: 400 },
+            subcontract_work_master: { sub_head: 'Chamber' } }
+        ] },
+        '/requisitions/req-501': { success: true, requisition },
+        '/requisitions': (url) => url === '/requisitions' ? { success: true, requisitions: [requisition] } : undefined
+      }
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Take Action/i }));
+    await screen.findByRole('textbox', { name: /Approve Pipeline/ });
+    expect(screen.getAllByText('Zonal Office Available Balance:')).toHaveLength(1);
+    expect(screen.getByText(/₹\s*1,234\.00/)).toBeInTheDocument();
+    expect(screen.queryByText(/₹\s*9,876\.00/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Effective available capacity ₹\s*500\.00/i)).toBeInTheDocument();
+    expect(screen.getByText(/Effective available capacity ₹\s*400\.00/i)).toBeInTheDocument();
+  });
+
   it('shows canonical subcontract finance capacity, live progress, and advisory consumption warning in ActionModal', async () => {
     const requisition = {
       ...requisitionsFixture[0],

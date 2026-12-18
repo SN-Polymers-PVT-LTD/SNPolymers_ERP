@@ -451,9 +451,11 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
         }
 
         const balanceList = balanceRes.data?.balances || [];
-        if (balanceList.length > 0) {
-          setZoBalance(Number(balanceList[0].available_balance));
-        }
+        const zonalOfficer = detailReq?.zo_user_id ?? requisition.zo_user_id;
+        const balance = zonalOfficer
+          ? balanceList.find((entry) => entry.zo_user_id === zonalOfficer)
+          : balanceList.length === 1 ? balanceList[0] : null;
+        setZoBalance(balance?.available_balance == null ? null : Number(balance.available_balance));
 
         const subId = detailReq?.subcontractor_id ?? requisition.subcontractor_id;
         const workId = detailReq?.subcontract_work_id ?? requisition.subcontract_work_id;
@@ -777,7 +779,6 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
         {/* Financial constraints & Approved Amount (Approve Only) */}
         {approveType === 'Approve' && (
           <div className="space-y-4">
-            {!reviewWorkLines.length && (
             <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-4 space-y-2">
               <p className="text-[9px] font-bold uppercase tracking-widest text-indigo-400">
                 Approver Financial Constraints
@@ -787,56 +788,54 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
                   <span className="animate-spin rounded-full h-3 w-3 border-t-2 border-b-2 border-indigo-500" />
                   <span className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">Loading Financial Data…</span>
                 </div>
-              ) : isCanonicalSubcontract ? (
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div className="text-slate-400">Zonal Office Available Balance:</div>
-                  <div className={zoBalance !== null && zoBalance <= 0 ? "text-red-400 font-mono font-bold text-right" : "text-slate-200 font-mono text-right"}>
-                    {zoBalance !== null ? formatCurrency(zoBalance) : '—'}
-                  </div>
-                  <div className="text-slate-400">Approved Contractor Capacity:</div>
-                  <div className="text-slate-200 font-mono text-right">
-                    {subcontractCapacity ? formatCurrency(subcontractCapacity.approvedCapacity) : '—'}
-                  </div>
-                  <div className="text-slate-400">Reserved:</div>
-                  <div className="text-slate-200 font-mono text-right">
-                    {subcontractCapacity ? formatCurrency(subcontractCapacity.reservedAmount) : '—'}
-                  </div>
-                  <div className="text-slate-400">Paid / Settled:</div>
-                  <div className="text-slate-200 font-mono text-right">
-                    {subcontractCapacity ? formatCurrency(subcontractCapacity.paidOrSettledAmount) : '—'}
-                  </div>
-                  <div className="text-slate-400">Contractor Remaining:</div>
-                  <div className="text-slate-200 font-mono text-right">
-                    {subcontractCapacity ? formatCurrency(subcontractCapacity.availableContractorCapacity) : '—'}
-                  </div>
-                  <div className="text-slate-400">CE Work Remaining:</div>
-                  <div className="text-slate-200 font-mono text-right">
-                    {subcontractCapacity ? formatCurrency(subcontractCapacity.availableCostEstimateCapacity) : '—'}
-                  </div>
-                  <div className="text-slate-400">Effective Available Capacity:</div>
-                  <div className="text-emerald-400 font-mono font-bold text-right">
-                    {subcontractCapacity ? formatCurrency(subcontractCapacity.effectiveAvailableCapacity) : '—'}
-                  </div>
-                </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2 text-[11px]">
                   <div className="text-slate-400">Zonal Office Available Balance:</div>
                   <div className={zoBalance !== null && zoBalance <= 0 ? "text-red-400 font-mono font-bold text-right" : "text-slate-200 font-mono text-right"}>
                     {zoBalance !== null ? formatCurrency(zoBalance) : '—'}
                   </div>
-                  <div className="text-slate-400">Main Head Estimate:</div>
-                  <div className="text-slate-200 font-mono text-right">
-                    {capacityMetrics ? formatCurrency(capacityMetrics.mainHeadEstimate) : '—'}
-                  </div>
-                  <div className="text-slate-400">Remaining Main Head Capacity:</div>
-                  <div className="text-emerald-400 font-mono font-bold text-right">
-                    {capacityMetrics ? formatCurrency(capacityMetrics.remainingCapacity) : '—'}
-                  </div>
+                  {!reviewWorkLines.length && (isCanonicalSubcontract ? (
+                    <>
+                      <div className="text-slate-400">Approved Contractor Capacity:</div>
+                      <div className="text-slate-200 font-mono text-right">
+                        {subcontractCapacity ? formatCurrency(subcontractCapacity.approvedCapacity) : '—'}
+                      </div>
+                      <div className="text-slate-400">Reserved:</div>
+                      <div className="text-slate-200 font-mono text-right">
+                        {subcontractCapacity ? formatCurrency(subcontractCapacity.reservedAmount) : '—'}
+                      </div>
+                      <div className="text-slate-400">Paid / Settled:</div>
+                      <div className="text-slate-200 font-mono text-right">
+                        {subcontractCapacity ? formatCurrency(subcontractCapacity.paidOrSettledAmount) : '—'}
+                      </div>
+                      <div className="text-slate-400">Contractor Remaining:</div>
+                      <div className="text-slate-200 font-mono text-right">
+                        {subcontractCapacity ? formatCurrency(subcontractCapacity.availableContractorCapacity) : '—'}
+                      </div>
+                      <div className="text-slate-400">CE Work Remaining:</div>
+                      <div className="text-slate-200 font-mono text-right">
+                        {subcontractCapacity ? formatCurrency(subcontractCapacity.availableCostEstimateCapacity) : '—'}
+                      </div>
+                      <div className="text-slate-400">Effective Available Capacity:</div>
+                      <div className="text-emerald-400 font-mono font-bold text-right">
+                        {subcontractCapacity ? formatCurrency(subcontractCapacity.effectiveAvailableCapacity) : '—'}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-slate-400">Main Head Estimate:</div>
+                      <div className="text-slate-200 font-mono text-right">
+                        {capacityMetrics ? formatCurrency(capacityMetrics.mainHeadEstimate) : '—'}
+                      </div>
+                      <div className="text-slate-400">Remaining Main Head Capacity:</div>
+                      <div className="text-emerald-400 font-mono font-bold text-right">
+                        {capacityMetrics ? formatCurrency(capacityMetrics.remainingCapacity) : '—'}
+                      </div>
+                    </>
+                  ))}
                 </div>
               )}
             </div>
-
-            )}
 
             {reviewExceedsLoggedValue && (
               <div role="status" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
