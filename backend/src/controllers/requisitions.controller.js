@@ -524,6 +524,17 @@ async function getRequisitions(req, res) {
         mobiles.push(r.cancelled_by);
       });
       const userMap = await resolveDisplayNames(mobiles);
+      const subcontractorIds = [...new Set(requisitions.map((r) => r.subcontractor_id).filter(Boolean))];
+      const subcontractorMap = {};
+      if (subcontractorIds.length > 0) {
+        const { data: contractors } = await supabase
+          .from('subcontractor_master')
+          .select('id, subcontractor_name')
+          .in('id', subcontractorIds);
+        (contractors || []).forEach((c) => {
+          subcontractorMap[c.id] = c.subcontractor_name;
+        });
+      }
 
       for (const r of requisitions) {
         let remainingEstimateAmount = null;
@@ -559,6 +570,7 @@ async function getRequisitions(req, res) {
 
         enriched.push({
           ...r,
+          subcontractor_name: r.subcontractor_id ? (subcontractorMap[r.subcontractor_id] || null) : null,
           beneficiary_bank: r.beneficiary_bank_id ? {
             id: r.beneficiary_bank_id,
             bank_name: r.beneficiary_bank_name
@@ -684,19 +696,28 @@ async function getRequisitionById(req, res) {
     }
 
     let workLines = [];
+    let subcontractorName = null;
     if (requisition.material_main_head === 'Sub Contractor' && requisition.subcontractor_id) {
-      const { data, error: workLinesError } = await supabase.from('subcontract_requisition_work_lines')
-        .select('*, subcontract_work_master(sub_head, material_details, unit)')
-        .eq('requisition_id', id)
-        .order('subcontract_work_id');
-      if (workLinesError) throw workLinesError;
-      workLines = data;
+      const [workLinesRes, contractorRes] = await Promise.all([
+        supabase.from('subcontract_requisition_work_lines')
+          .select('*, subcontract_work_master(sub_head, material_details, unit)')
+          .eq('requisition_id', id)
+          .order('subcontract_work_id'),
+        supabase.from('subcontractor_master')
+          .select('subcontractor_name')
+          .eq('id', requisition.subcontractor_id)
+          .maybeSingle()
+      ]);
+      if (workLinesRes.error) throw workLinesRes.error;
+      workLines = workLinesRes.data || [];
+      subcontractorName = contractorRes.data?.subcontractor_name || null;
     }
 
     return res.status(200).json({
       success: true,
       requisition: {
         ...requisition,
+        subcontractor_name: subcontractorName,
         ...(workLines.length && { work_lines: workLines }),
         beneficiary_bank: requisition.beneficiary_bank_id ? {
           id: requisition.beneficiary_bank_id,
@@ -1618,10 +1639,6 @@ async function getSubcontractorRequisitions(req, res) {
       dbQuery = dbQuery.eq('subcontractor_id', query.subcontractor_id);
     }
 
-    if (query.subcontract_work_id && uuidRegex.test(query.subcontract_work_id)) {
-      dbQuery = dbQuery.eq('subcontract_work_id', query.subcontract_work_id);
-    }
-
     if (dateBasis === 'approved') {
       dbQuery = dbQuery.not('zo_actioned_at', 'is', null);
     } else if (dateBasis === 'paid') {
@@ -1635,18 +1652,62 @@ async function getSubcontractorRequisitions(req, res) {
       dbQuery = dbQuery.lte(dateCol, `${query.date_to}T23:59:59.999+05:30`);
     }
 
-    dbQuery = dbQuery.order('material_details', { ascending: true }).order('created_at', { ascending: false });
+    dbQuery = dbQuery.order('material_details', { ascending: true })
+      .order('created_at', { ascending: false }).order('requisition_id');
 
-    const { data: requisitions, error } = await dbQuery;
-    if (error) throw error;
+    const pageSize = 1000;
+    const rawRequisitions = [];
+    const workLinesByReqId = {};
+    for (let offset = 0; ; offset += pageSize) {
+      const { data: requisitions, error } = await dbQuery.range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      const page = requisitions || [];
+      rawRequisitions.push(...page);
 
-    let filtered = requisitions || [];
+      // Bound the IN list independently of the work-line response size.
+      const ids = page.map((r) => r.requisition_id);
+      for (let start = 0; start < ids.length; start += 100) {
+        const workQuery = supabase.from('subcontract_requisition_work_lines')
+          .select('*, subcontract_work_master(sub_head, material_details, unit)')
+          .in('requisition_id', ids.slice(start, start + 100))
+          .order('subcontract_work_id').order('id');
+        for (let lineOffset = 0; ; lineOffset += pageSize) {
+          const { data: workLines, error: workLinesError } = await workQuery.range(lineOffset, lineOffset + pageSize - 1);
+          if (workLinesError) throw workLinesError;
+          const lines = workLines || [];
+          for (const line of lines) {
+            (workLinesByReqId[line.requisition_id] ??= []).push(line);
+          }
+          if (lines.length < pageSize) break;
+        }
+      }
+      if (page.length < pageSize) break;
+    }
+
+    let filtered = rawRequisitions.map((r) => ({
+      ...r,
+      subcontractor_name: r.subcontractor?.subcontractor_name || r.subcontractor_name || null,
+      work_lines: workLinesByReqId[r.requisition_id] || []
+    }));
+
+    if (query.subcontract_work_id && uuidRegex.test(query.subcontract_work_id)) {
+      filtered = filtered.filter((r) =>
+        r.subcontract_work_id === query.subcontract_work_id ||
+        r.work_lines.some((wl) => wl.subcontract_work_id === query.subcontract_work_id)
+      );
+    }
+
     if (query.search) {
       const term = query.search.toLowerCase();
       filtered = filtered.filter(r =>
         r.subcontractor?.subcontractor_name?.toLowerCase().includes(term) ||
+        r.subcontractor_name?.toLowerCase().includes(term) ||
         r.subcontract_work?.sub_head?.toLowerCase().includes(term) ||
         r.subcontract_work?.material_details?.toLowerCase().includes(term) ||
+        r.work_lines.some((wl) =>
+          wl.subcontract_work_master?.sub_head?.toLowerCase().includes(term) ||
+          wl.subcontract_work_master?.material_details?.toLowerCase().includes(term)
+        ) ||
         r.material_sub_head?.toLowerCase().includes(term) ||
         r.material_details?.toLowerCase().includes(term) ||
         r.work_order_no?.toLowerCase().includes(term) ||

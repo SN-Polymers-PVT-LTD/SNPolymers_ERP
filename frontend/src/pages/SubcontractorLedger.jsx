@@ -127,7 +127,7 @@ const SubcontractorLedger = () => {
     const indexByKey = {};
     for (const r of requisitions) {
       const key = r.subcontractor_id || r.material_details || 'unknown';
-      const contractorName = r.subcontractor?.subcontractor_name || r.material_details || 'Unnamed Contractor';
+      const contractorName = r.subcontractor?.subcontractor_name || r.subcontractor_name || r.material_details || 'Unnamed Contractor';
       if (!(key in indexByKey)) {
         indexByKey[key] = groups.length;
         groups.push({
@@ -835,9 +835,30 @@ const SubcontractorLedger = () => {
                           <span className="font-mono text-xs text-indigo-300">{r.work_order_no}</span>
                         </TableCell>
                         <TableCell>
-                          <span className="text-xs text-slate-300">
-                            {r.subcontract_work?.material_details || r.material_details || r.material_sub_head}
-                          </span>
+                          {Array.isArray(r.work_lines) && r.work_lines.length > 0 ? (
+                            <div className="space-y-1">
+                              {r.work_lines.map((wl) => {
+                                const subHeadLabel = wl.subcontract_work_master?.sub_head || wl.sub_head;
+                                const detailsLabel = wl.subcontract_work_master?.material_details || wl.material_details;
+                                const workLabel = [subHeadLabel, detailsLabel].filter(Boolean).join(' — ') || wl.subcontract_work_id;
+                                return (
+                                  <div key={wl.id || wl.subcontract_work_id} className="text-xs text-slate-300 flex flex-wrap items-baseline justify-between gap-2">
+                                    <span>{workLabel}</span>
+                                    {r.work_lines.length > 1 && (
+                                      <span className="font-mono text-[11px] text-slate-400">
+                                        Req {formatCurrency(wl.requested_amount)}
+                                        {wl.approved_amount != null ? ` · App ${formatCurrency(wl.approved_amount)}` : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-300">
+                              {r.subcontract_work?.material_details || r.material_details || r.material_sub_head}
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell align="right">
                           <span className="font-mono text-xs text-slate-200">{formatCurrency(r.requisition_amount)}</span>
@@ -988,7 +1009,15 @@ const SubcontractorLedgerEntriesModal = ({ entry, onClose }) => {
             </TableHeader>
             <TableBody>
               {entries.map((e) => {
-                const paidAmount = Number(e.debit_amount || 0) || (Number(e.amount) < 0 ? Math.abs(Number(e.amount)) : (Number(e.amount) > 0 ? Number(e.amount) : 0));
+                const isRelease = e.transaction_type === 'REQUISITION_RELEASE';
+                const releaseAmount = isRelease
+                  ? Math.abs(Number(e.credit_amount || e.amount || 0))
+                  : 0;
+                const paidAmount = isRelease
+                  ? 0
+                  : (e.debit_amount != null
+                      ? Number(e.debit_amount)
+                      : (Number(e.amount) < 0 ? Math.abs(Number(e.amount)) : 0));
                 const cumPaid = e.cumulative_paid != null 
                   ? Number(e.cumulative_paid) 
                   : (e.scope_running_balance != null && e.scope_running_balance < 0 ? Math.abs(Number(e.scope_running_balance)) : paidAmount);
@@ -1023,6 +1052,8 @@ const SubcontractorLedgerEntriesModal = ({ entry, onClose }) => {
                     <TableCell align="right" className="w-40 min-w-[10rem] whitespace-nowrap">
                       {paidAmount > 0 ? (
                         <span className="font-mono font-bold text-slate-200">+{formatCurrency(paidAmount)}</span>
+                      ) : isRelease && releaseAmount > 0 ? (
+                        <span className="font-mono text-xs text-slate-400">Released {formatCurrency(releaseAmount)}</span>
                       ) : (
                         <span className="text-slate-600">—</span>
                       )}

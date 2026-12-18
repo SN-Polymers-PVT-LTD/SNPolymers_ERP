@@ -349,4 +349,146 @@ describe('SubcontractorLedger URL State, Aliases, Modals & Debounce', () => {
       });
     });
   });
+
+  it('displays individual work items on multi-work requisitions and renders REQUISITION_RELEASE accurately in transaction modal', async () => {
+    const multiWorkRequisitions = [
+      {
+        requisition_id: 'req-multi-1',
+        requisition_no: 'REQ_MULTI_123',
+        work_order_no: 'SK_GAN_201',
+        material_main_head: 'Sub Contractor',
+        material_sub_head: 'Multiple subcontract works',
+        material_details: '2 subcontract work items',
+        subcontractor_id: 'sub-1',
+        subcontractor_name: 'Apex Infra Solutions',
+        subcontractor: { id: 'sub-1', subcontractor_name: 'Apex Infra Solutions' },
+        work_lines: [
+          {
+            id: 'wl-1',
+            subcontract_work_id: 'work-1',
+            requested_amount: 8000,
+            approved_amount: 7000,
+            subcontract_work_master: { sub_head: 'Building', material_details: 'Construction Work', unit: 'Job' }
+          },
+          {
+            id: 'wl-2',
+            subcontract_work_id: 'work-2',
+            requested_amount: 4000,
+            approved_amount: 4000,
+            subcontract_work_master: { sub_head: 'CPVC Pipe Plumbing', material_details: 'CPVC Pipe Line Work', unit: 'Job' }
+          }
+        ],
+        requisition_amount: 12000,
+        approved_amount: 11000,
+        requisition_status: 'Approved',
+        payment_status: 'PENDING',
+        payment_destination: 'HEAD_OFFICE',
+        requester_name: 'JE Alpha',
+        created_at: '2026-12-15T10:00:00Z'
+      }
+    ];
+
+    const entriesFixture = [
+      {
+        ledger_id: 'entry-pay-1',
+        transaction_type: 'REQUISITION_PAYMENT',
+        requisition_no: 'REQ_MULTI_123',
+        remarks: 'Paid tranche 1',
+        debit_amount: 7000,
+        credit_amount: 0,
+        amount: -7000,
+        cumulative_paid: 7000,
+        created_by_name: 'HO User',
+        created_at: '2026-12-15T11:00:00Z'
+      },
+      {
+        ledger_id: 'entry-rel-1',
+        transaction_type: 'REQUISITION_RELEASE',
+        requisition_no: 'REQ_MULTI_123',
+        remarks: 'Released remaining reservation',
+        debit_amount: 0,
+        credit_amount: 4000,
+        amount: 4000,
+        cumulative_paid: 7000,
+        created_by_name: 'HO User',
+        created_at: '2026-12-16T11:00:00Z'
+      }
+    ];
+
+    const ledgerWithWorks = [
+      {
+        ...ledgerFixture[0],
+        scopes: [
+          {
+            work_order_no: 'WO-101',
+            department: 'PWD',
+            works: [
+              {
+                subcontract_work_id: 'work-1',
+                sub_head: 'Building',
+                material_details: 'Construction Work',
+                approved_scope: 450000,
+                reserved: 50000,
+                paid: 200000,
+                remaining: 200000
+              }
+            ]
+          }
+        ]
+      }
+    ];
+
+    const scenarioOverrides = {
+      subcontractorLedger: ledgerWithWorks,
+      subcontractorRequisitions: multiWorkRequisitions,
+      subcontractorLedgerEntries: entriesFixture
+    };
+
+    mockApiScenario(authApi, {
+      scenario: 'populated',
+      role: 'je',
+      overrides: scenarioOverrides
+    });
+
+    renderPage(<SubcontractorLedger />, {
+      role: 'je',
+      initialUrl: '/subcontractor-ledger',
+      routePath: '/subcontractor-ledger',
+      overrides: scenarioOverrides
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Requisitions by Contractor' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Requisitions by Contractor' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('REQ_MULTI_123')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('Building — Construction Work')).toBeInTheDocument();
+    expect(screen.getByText('CPVC Pipe Plumbing — CPVC Pipe Line Work')).toBeInTheDocument();
+    expect(screen.queryByText('2 subcontract work items')).not.toBeInTheDocument();
+
+    // Switch back to Contractor Ledger, expand contractor, and open View Transactions modal
+    fireEvent.click(screen.getByRole('button', { name: 'Contractor Ledger' }));
+    await waitFor(() => {
+      expect(screen.getByText('Apex Infra Solutions')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Apex Infra Solutions'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'View Transactions' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'View Transactions' }));
+    await waitFor(() => {
+      expect(screen.getByText('Paid tranche 1')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('+₹ 7,000.00')).toBeInTheDocument();
+    expect(screen.getByText('Released ₹ 4,000.00')).toBeInTheDocument();
+    expect(screen.queryByText('+₹ 4,000.00')).not.toBeInTheDocument();
+  });
 });

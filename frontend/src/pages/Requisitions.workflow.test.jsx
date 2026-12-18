@@ -142,9 +142,16 @@ describe('Requisitions Workflow Tests', () => {
     fireEvent.change(within(modal).getByLabelText('Work period to'), { target: { value: '2025-12-15' } });
     if (combined) {
       fireEvent.click(within(modal).getByRole('checkbox', { name: /Chamber.*Construction/ }));
+      expect(await within(modal).findAllByText('Effective available for this work')).toHaveLength(2);
+      await waitFor(() => expect(within(modal).getAllByText('Effective available for this work')
+        .map((label) => label.textContent)).toEqual(Array(2).fill(expect.stringMatching(/₹\s*4,00,000\.00/))));
       const pipeline = await within(modal).findByRole('region', { name: 'Pipeline · Laying' });
       const chamber = await within(modal).findByRole('region', { name: 'Chamber · Construction' });
       expect(within(pipeline).getByText('₹625.00')).toBeInTheDocument();
+      fireEvent.change(within(modal).getByRole('textbox', { name: /Claimed quantity for Pipeline/ }), {
+        target: { value: '4' }
+      });
+      expect(within(modal).getByText(/Indicative claimed value ₹\s*500\.00/)).toBeInTheDocument();
       expect(within(chamber).getByText('5.00 m')).toBeInTheDocument();
       expect(within(modal).queryByRole('region', { name: 'Logged work progress' })).not.toBeInTheDocument();
       fireEvent.change(within(modal).getByLabelText(/Requested amount for Pipeline/), { target: { value: '200' } });
@@ -156,7 +163,7 @@ describe('Requisitions Workflow Tests', () => {
           requisition_amount: 300, subcontractor_id: 'contractor-1',
           work_period_from: '2025-12-01', work_period_to: '2025-12-15',
           work_lines: [
-            { subcontract_work_id: 'work-1', requested_amount: '200' },
+            { subcontract_work_id: 'work-1', requested_amount: '200', claimed_work_qty: '4' },
             { subcontract_work_id: 'work-2', requested_amount: '100' }
           ]
         }
@@ -215,7 +222,8 @@ describe('Requisitions Workflow Tests', () => {
   it('shows the assigned ZO balance once alongside individual work capacities', async () => {
     const requisition = {
       ...requisitionsFixture[0], material_main_head: 'Sub Contractor',
-      subcontractor_id: 'contractor-1', subcontract_work_id: 'work-1', zo_user_id: 'zo-1'
+      subcontractor_id: 'contractor-1', subcontract_work_id: 'work-1', zo_user_id: 'zo-1',
+      subcontract_measurement: { unit: 'm', claimed_work_qty: '3.1255', captured_at: '2025-12-15T10:00:00Z' }
     };
     renderPage(<Requisitions />, {
       role: 'zo',
@@ -224,23 +232,74 @@ describe('Requisitions Workflow Tests', () => {
           { zo_user_id: 'zo-other', available_balance: 9876 },
           { zo_user_id: 'zo-1', available_balance: 1234 }
         ],
-        '/requisitions/req-501/subcontract-review': { success: true, work_lines: [
-          { id: 'line-1', requested_amount: 200, capacity: { effective_available_capacity: 500 },
-            subcontract_work_master: { sub_head: 'Pipeline' } },
-          { id: 'line-2', requested_amount: 100, capacity: { effective_available_capacity: 400 },
-            subcontract_work_master: { sub_head: 'Chamber' } }
-        ] },
         '/requisitions/req-501': { success: true, requisition },
         '/requisitions': (url) => url === '/requisitions' ? { success: true, requisitions: [requisition] } : undefined
       }
     });
+    const deferred = createDeferred();
+    interceptApiCall(authApi, 'get', '/requisitions/req-501/subcontract-review', { deferred });
     fireEvent.click(await screen.findByRole('button', { name: /Take Action/i }));
+    expect(screen.queryByRole('region', { name: 'Submitted measurement' })).not.toBeInTheDocument();
+    await act(async () => deferred.resolve({ data: { success: true, work_lines: [
+          { id: 'line-1', requested_amount: 200, capacity: { effective_available_capacity: 500 },
+            subcontract_work_master: { sub_head: 'Pipeline' } },
+          { id: 'line-2', requested_amount: 100, capacity: { effective_available_capacity: 400 },
+            subcontract_work_master: { sub_head: 'Chamber' } }
+        ] } }));
+    expect(screen.queryByText('3.1255 m')).not.toBeInTheDocument();
     await screen.findByRole('textbox', { name: /Approve Pipeline/ });
     expect(screen.getAllByText('Zonal Office Available Balance:')).toHaveLength(1);
     expect(screen.getByText(/₹\s*1,234\.00/)).toBeInTheDocument();
     expect(screen.queryByText(/₹\s*9,876\.00/)).not.toBeInTheDocument();
     expect(screen.getByText(/Effective available capacity ₹\s*500\.00/i)).toBeInTheDocument();
     expect(screen.getByText(/Effective available capacity ₹\s*400\.00/i)).toBeInTheDocument();
+  });
+
+  it('displays actual subcontractor name and individual work items on multi-work Requisition Details', async () => {
+    const requisition = {
+      ...requisitionsFixture[0],
+      material_main_head: 'Sub Contractor',
+      material_sub_head: 'Multiple subcontract works',
+      material_details: '2 subcontract work items',
+      subcontractor_id: 'contractor-1',
+      subcontractor_name: 'subcontractor A',
+      beneficiary_name: 'shreyan ghosh',
+      beneficiary_ac_no: '234230283493808843',
+      beneficiary_ifsc: 'HDFC0000012',
+      beneficiary_bank_name: 'HDFC Bank',
+      bank_details: 'shreyan ghosh | A/C: 234230283493808843 | IFSC: HDFC0000012 | Bank: HDFC Bank',
+      work_lines: [
+        {
+          id: 'line-1',
+          requested_amount: 5000,
+          subcontract_work_master: { sub_head: 'Construction Work', material_details: 'Building', unit: 'JOB' },
+          measurement: null
+        },
+        {
+          id: 'line-2',
+          requested_amount: 7000,
+          subcontract_work_master: { sub_head: 'CPVC Pipe Line Work', material_details: 'CPVC Pipe Plumbing', unit: 'JOB' },
+          measurement: null
+        }
+      ]
+    };
+    renderPage(<Requisitions />, {
+      role: 'zo',
+      overrides: {
+        '/requisitions/req-501': { success: true, requisition },
+        '/requisitions': (url) => (url === '/requisitions' ? { success: true, requisitions: [requisition] } : undefined)
+      }
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: /View Details/i }));
+
+    expect(await screen.findByText('subcontractor A')).toBeInTheDocument();
+    expect(screen.getByText('Subcontract Works (2)')).toBeInTheDocument();
+    expect(screen.getByText('Construction Work, CPVC Pipe Line Work')).toBeInTheDocument();
+    expect(screen.getByText('Building (JOB)')).toBeInTheDocument();
+    expect(screen.queryByText('2 subcontract work items')).not.toBeInTheDocument();
+    expect(screen.getByText('HDFC0000012')).toBeInTheDocument();
+    expect(screen.queryByText('Bank Details')).not.toBeInTheDocument();
   });
 
   it('shows canonical subcontract finance capacity, live progress, and advisory consumption warning in ActionModal', async () => {

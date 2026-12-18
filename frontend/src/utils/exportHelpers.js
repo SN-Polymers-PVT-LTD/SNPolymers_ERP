@@ -310,6 +310,30 @@ export function expandCompletedFundReturn(returnRow, projectByWorkOrder = new Ma
   });
 }
 
+function formatSubcontractorExportName(r = {}) {
+  return r.subcontractor?.subcontractor_name || r.subcontractor_name || r.material_details || '';
+}
+
+function formatSubcontractorExportSubHead(r = {}) {
+  if (Array.isArray(r.work_lines) && r.work_lines.length > 0) {
+    const workLabels = r.work_lines
+      .map((wl) => {
+        const subHead = wl.subcontract_work_master?.sub_head || wl.sub_head || '';
+        const details = wl.subcontract_work_master?.material_details || wl.material_details || '';
+        if (subHead && details && subHead !== details) return `${subHead} (${details})`;
+        return subHead || details || '';
+      })
+      .filter(Boolean);
+    if (workLabels.length > 0) return workLabels.join(', ');
+  }
+  if (r.subcontract_work?.sub_head) {
+    const subHead = r.subcontract_work.sub_head;
+    const details = r.subcontract_work.material_details;
+    return details && details !== subHead ? `${subHead} (${details})` : subHead;
+  }
+  return r.material_sub_head || '';
+}
+
 export async function exportSubcontractorRequisitionsToExcel(requisitions, metadata = {}) {
   if (!requisitions || requisitions.length === 0) {
     alert('No requisitions to export.');
@@ -359,8 +383,8 @@ export async function exportSubcontractorRequisitionsToExcel(requisitions, metad
 
     return [
       index + 1,
-      r.material_details || '',
-      r.material_sub_head || '',
+      formatSubcontractorExportName(r),
+      formatSubcontractorExportSubHead(r),
       r.work_order_no || '',
       r.requisition_no || '',
       r.requisition_status || '',
@@ -516,8 +540,8 @@ export function buildFullLedgerRequisitionRow(r = {}, index = 0) {
     index + 1,
     r.requisition_no || '',
     r.work_order_no || '',
-    r.material_details || '',
-    r.material_sub_head || '',
+    formatSubcontractorExportName(r),
+    formatSubcontractorExportSubHead(r),
     r.requisition_status || '',
     r.payment_status || '',
     formatPaymentOffice(r.payment_destination, ''),
@@ -590,7 +614,12 @@ export async function exportSubcontractorLedgerStatementToExcel({
 
   let runningCumulative = 0;
   const ledgerDataRows = entriesAsc.map((e, index) => {
-    const paid = Number(e.debit_amount || 0) || (Number(e.amount) < 0 ? Math.abs(Number(e.amount)) : (Number(e.amount) > 0 ? Number(e.amount) : 0));
+    const isRelease = e.transaction_type === 'REQUISITION_RELEASE';
+    const paid = isRelease
+      ? 0
+      : (e.debit_amount != null
+          ? Number(e.debit_amount)
+          : (Number(e.amount) < 0 ? Math.abs(Number(e.amount)) : 0));
     runningCumulative = e.cumulative_paid != null ? Number(e.cumulative_paid) : Number((runningCumulative + paid).toFixed(2));
 
     const docNo = e.requisition_no 

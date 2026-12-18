@@ -195,8 +195,8 @@ function getScenarioPayload(url, scenario, overrides = {}) {
   if (url.includes('/acct-requisitions/particulars')) return { success: true, particulars: acctParticularsFixture, data: acctParticularsFixture };
   if (url.includes('/acct-requisitions/import-eligible-items')) return { success: true, items: acctImportEligibleFixture, data: acctImportEligibleFixture };
   if (url.includes('/acct-requisitions/payment-requisitions')) return { success: true, paymentRequisitions: acctPaymentRequisitionsFixture, requisitions: acctPaymentRequisitionsFixture, data: acctPaymentRequisitionsFixture };
-  if (url.includes('/requisitions/subcontractor-ledger/entries')) return { success: true, entries: [] };
-  if (url.includes('/requisitions/subcontractor-ledger/requisitions')) return { success: true, requisitions: [] };
+  if (url.includes('/requisitions/subcontractor-ledger/entries')) return { success: true, entries: overrides.subcontractorLedgerEntries || [] };
+  if (url.includes('/requisitions/subcontractor-ledger/requisitions')) return { success: true, requisitions: overrides.subcontractorRequisitions || [] };
   if (url.includes('/requisitions/subcontractor-ledger')) return {
     success: true,
     contractors: overrides.subcontractorLedger || [

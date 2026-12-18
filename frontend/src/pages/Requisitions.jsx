@@ -183,10 +183,24 @@ const RequisitionDetailModal = ({ reqId, onClose, user, onCancelClick }) => {
     { label: 'Estimate No.', value: requisition.estimate_no, mono: true },
     { label: 'Estimate Amount', value: formatCurrency(requisition.estimate_amount) },
     { label: 'Material Head', value: requisition.material_main_head },
-    ...(requisition.material_main_head === 'Sub Contractor' ? [
-      { label: 'Sub Head', value: requisition.material_sub_head },
-      { label: 'Subcontractor', value: requisition.material_details }
-    ] : []),
+    ...(requisition.material_main_head === 'Sub Contractor' ? (
+      requisition.work_lines?.length > 0 ? [
+        { label: 'Subcontractor', value: requisition.subcontractor_name || '—' },
+        {
+          label: `Subcontract Works (${requisition.work_lines.length})`,
+          value: requisition.work_lines
+            .map((line) => line.subcontract_work_master?.sub_head)
+            .filter(Boolean)
+            .join(', ') || requisition.material_sub_head
+        }
+      ] : [
+        { label: 'Subcontractor', value: requisition.subcontractor_name || requisition.material_details || '—' },
+        { label: 'Sub Head', value: requisition.material_sub_head },
+        ...(requisition.subcontractor_name && requisition.material_details
+          ? [{ label: 'Work Details', value: requisition.material_details }]
+          : [])
+      ]
+    ) : []),
     { label: 'Requisition Amount', value: formatCurrency(requisition.requisition_amount), accent: 'text-amber-400 font-bold' },
     { label: 'Payment Office', value: formatPaymentOffice(requisition.payment_destination) },
     { label: 'State', value: requisition.state },
@@ -199,8 +213,9 @@ const RequisitionDetailModal = ({ reqId, onClose, user, onCancelClick }) => {
       { label: 'Beneficiary A/C No.', value: requisition.beneficiary_ac_no || '—', mono: true },
       { label: 'Beneficiary IFSC', value: requisition.beneficiary_ifsc || '—', mono: true },
       { label: 'Beneficiary Bank', value: requisition.beneficiary_bank?.bank_name || requisition.beneficiary_bank_name || '—' }
-    ] : []),
-    { label: 'Bank Details', value: requisition.bank_details },
+    ] : [
+      { label: 'Bank Details', value: requisition.bank_details || '—' }
+    ]),
     { label: 'Expenditure Remarks', value: requisition.expen_head_remarks || '—' },
     { label: 'Created By', value: requisition.requester_name || requisition.requester_user_id, mono: true },
     { label: 'Created At', value: formatDate(requisition.created_at) },
@@ -236,149 +251,158 @@ const RequisitionDetailModal = ({ reqId, onClose, user, onCancelClick }) => {
 
   return (
     <>
-    <Modal
-      isOpen={true}
-      onClose={onClose}
-      title="Requisition Details"
-      subtitle={`Requisition ID: ${requisition.requisition_no}`}
-      size="xl"
-      footer={
-        <>
-          {showCancel && (
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={() => onCancelClick(requisition.requisition_id, requisition.requisition_no)}
-            >
-              Cancel Requisition
-            </Button>
-          )}
-          {canChooseRoute && (
+      <Modal
+        isOpen={true}
+        onClose={onClose}
+        title="Requisition Details"
+        subtitle={`Requisition ID: ${requisition.requisition_no}`}
+        size="xl"
+        footer={
+          <>
+            {showCancel && (
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => onCancelClick(requisition.requisition_id, requisition.requisition_no)}
+              >
+                Cancel Requisition
+              </Button>
+            )}
+            {canChooseRoute && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setShowRouteModal(true)}
+              >
+                Choose Payment Route
+              </Button>
+            )}
             <Button
               variant="primary"
               size="sm"
-              onClick={() => setShowRouteModal(true)}
+              onClick={onClose}
             >
-              Choose Payment Route
+              Close Details
             </Button>
-          )}
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={onClose}
-          >
-            Close Details
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col md:flex-row gap-6">
-        {/* Left Side: Metadata */}
-        <div className="flex-1 space-y-4 text-left">
-          <div className="flex justify-between items-center gap-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Metadata</h3>
-            <div className="flex items-center gap-2">
-              <PaymentRouteBadge requisition={requisition} />
-              {requisition.payment_destination === 'ACCOUNTS' && requisition.accounts_sheet && (
-                <a
-                  href={`/acct-requisitions/sheets/${requisition.accounts_sheet.sheet_id}`}
-                  className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 hover:text-indigo-300 underline"
-                >
-                  Open Sheet {requisition.accounts_sheet.sheet_number}
-                </a>
-              )}
-              <StatusBadge status={getRequisitionDisplayStatus(requisition)} />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3.5 bg-white/[0.01] border border-white/5 p-4 rounded-2xl max-h-[420px] overflow-y-auto no-scrollbar">
-            {detailRows.map((row) => (
-              <div key={row.label} className={row.label === 'Bank Details' || row.label === 'Expenditure Remarks' || row.label === 'Site Details' || row.label === 'Authority Remarks' ? 'col-span-2' : ''}>
-                <p className="text-[9px] font-bold uppercase tracking-widest text-slate-500">{row.label}</p>
-                <p className={`text-xs font-semibold mt-0.5 whitespace-pre-line ${row.accent || 'text-slate-300'} ${row.mono ? 'font-mono' : ''}`}>
-                  {row.value}
-                </p>
+          </>
+        }
+      >
+        <div className="flex flex-col md:flex-row gap-6">
+          {/* Left Side: Metadata */}
+          <div className="flex-1 space-y-4 text-left">
+            <div className="flex justify-between items-center gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Metadata</h3>
+              <div className="flex items-center gap-2">
+                <PaymentRouteBadge requisition={requisition} />
+                {requisition.payment_destination === 'ACCOUNTS' && requisition.accounts_sheet && (
+                  <a
+                    href={`/acct-requisitions/sheets/${requisition.accounts_sheet.sheet_id}`}
+                    className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 hover:text-indigo-300 underline"
+                  >
+                    Open Sheet {requisition.accounts_sheet.sheet_number}
+                  </a>
+                )}
+                <StatusBadge status={getRequisitionDisplayStatus(requisition)} />
               </div>
-            ))}
-          </div>
-          {requisition.work_lines?.length > 0 ? (
-            <div className="space-y-3">
-              {requisition.work_lines.map((line) => (
-                <section key={line.id} className="space-y-2 rounded-xl border border-slate-400/20 p-3">
-                  <h3 className="text-sm font-semibold">{line.subcontract_work_master?.sub_head}</h3>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                    <span>Requested {formatCurrency(line.requested_amount)}</span>
-                    {line.approved_amount != null && <span>Approved {formatCurrency(line.approved_amount)}</span>}
-                    {line.paid_amount != null && <span>Paid {formatCurrency(line.paid_amount)}</span>}
-                  </div>
-                  <SubcontractMeasurement submitted measurement={line.measurement} />
-                </section>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3.5 bg-white/[0.01] border border-white/5 p-4 rounded-2xl max-h-[420px] overflow-y-auto no-scrollbar">
+              {detailRows.map((row) => (
+                <div key={row.label} className={row.label === 'Bank Details' || row.label === 'Expenditure Remarks' || row.label === 'Site Details' || row.label === 'Authority Remarks' ? 'col-span-2' : ''}>
+                  <p className="text-[9px] font-bold uppercase tracking-widest text-slate-500">{row.label}</p>
+                  <p className={`text-xs font-semibold mt-0.5 whitespace-pre-line break-words ${row.accent || 'text-slate-300'} ${row.mono ? 'font-mono' : ''}`}>
+                    {row.value}
+                  </p>
+                </div>
               ))}
             </div>
-          ) : requisition.material_main_head === 'Sub Contractor' && (
-            <SubcontractMeasurement submitted measurement={requisition.subcontract_measurement} />
-          )}
-        </div>
-
-        {/* Right Side: Document Previews */}
-        <div className="w-full md:w-96 flex flex-col gap-4 border-t md:border-t-0 md:border-l border-white/5 pt-4 md:pt-0 md:pl-6 text-left">
-          <h3 className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Attached Documents</h3>
-          
-          {/* Requisition PDF Card */}
-          <div className="glass-panel p-4 rounded-2xl border border-white/5 flex flex-col justify-between min-h-[120px]">
-            <div>
-              <p className="text-[9px] font-bold uppercase text-slate-500 tracking-wider">Purchase Requisition PDF</p>
-              <p className="text-xs font-semibold text-slate-300 mt-1 truncate" title={requisition.original_filename || requisition.requisition_pdf_url}>
-                {requisition.original_filename || 'requisition_document.pdf'}
-              </p>
-            </div>
-            {requisition.requisition_pdf_signed_url ? (
-              <a
-                href={requisition.requisition_pdf_signed_url}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-3 py-2 bg-white/5 hover:bg-white/10 text-center rounded-xl text-[10px] uppercase tracking-wider font-extrabold border border-white/5 transition block text-slate-300 hover:text-slate-100"
-              >
-                Open Requisition PDF
-              </a>
-            ) : (
-              <span className="text-[10px] text-red-400 mt-2">Expired or unavailable</span>
+            {requisition.work_lines?.length > 0 ? (
+              <div className="space-y-3">
+                {requisition.work_lines.map((line) => (
+                  <section key={line.id} className="space-y-2 rounded-xl border border-slate-400/20 p-3">
+                    <div>
+                      <h3 className="text-sm font-semibold">{line.subcontract_work_master?.sub_head}</h3>
+                      {(line.subcontract_work_master?.material_details || line.subcontract_work_master?.unit) && (
+                        <p className="text-[11px] text-slate-400">
+                          {[line.subcontract_work_master?.material_details, line.subcontract_work_master?.unit ? `(${line.subcontract_work_master.unit})` : '']
+                            .filter(Boolean)
+                            .join(' ')}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                      <span>Requested {formatCurrency(line.requested_amount)}</span>
+                      {line.approved_amount != null && <span>Approved {formatCurrency(line.approved_amount)}</span>}
+                      {line.paid_amount != null && <span>Paid {formatCurrency(line.paid_amount)}</span>}
+                    </div>
+                    <SubcontractMeasurement submitted measurement={line.measurement} />
+                  </section>
+                ))}
+              </div>
+            ) : requisition.material_main_head === 'Sub Contractor' && (
+              <SubcontractMeasurement submitted measurement={requisition.subcontract_measurement} />
             )}
           </div>
 
-          {/* GST Bill Card */}
-          {requisition.gst_bill === 'Yes' && (
+          {/* Right Side: Document Previews */}
+          <div className="w-full md:w-96 flex flex-col gap-4 border-t md:border-t-0 md:border-l border-white/5 pt-4 md:pt-0 md:pl-6 text-left">
+            <h3 className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Attached Documents</h3>
+
+            {/* Requisition PDF Card */}
             <div className="glass-panel p-4 rounded-2xl border border-white/5 flex flex-col justify-between min-h-[120px]">
               <div>
-                <p className="text-[9px] font-bold uppercase text-slate-500 tracking-wider">GST Bill Invoice</p>
-                <p className="text-xs font-semibold text-slate-300 mt-1 truncate">
-                  {requisition.requisition_no}_gst.pdf
+                <p className="text-[9px] font-bold uppercase text-slate-500 tracking-wider">Purchase Requisition PDF</p>
+                <p className="text-xs font-semibold text-slate-300 mt-1 truncate" title={requisition.original_filename || requisition.requisition_pdf_url}>
+                  {requisition.original_filename || 'requisition_document.pdf'}
                 </p>
               </div>
-              {requisition.gst_bill_pdf_signed_url ? (
+              {requisition.requisition_pdf_signed_url ? (
                 <a
-                  href={requisition.gst_bill_pdf_signed_url}
+                  href={requisition.requisition_pdf_signed_url}
                   target="_blank"
                   rel="noreferrer"
                   className="mt-3 py-2 bg-white/5 hover:bg-white/10 text-center rounded-xl text-[10px] uppercase tracking-wider font-extrabold border border-white/5 transition block text-slate-300 hover:text-slate-100"
                 >
-                  Open GST Bill PDF
+                  Open Requisition PDF
                 </a>
               ) : (
-                <span className="text-[10px] text-red-400 mt-2">No PDF invoice uploaded</span>
+                <span className="text-[10px] text-red-400 mt-2">Expired or unavailable</span>
               )}
             </div>
-          )}
+
+            {/* GST Bill Card */}
+            {requisition.gst_bill === 'Yes' && (
+              <div className="glass-panel p-4 rounded-2xl border border-white/5 flex flex-col justify-between min-h-[120px]">
+                <div>
+                  <p className="text-[9px] font-bold uppercase text-slate-500 tracking-wider">GST Bill Invoice</p>
+                  <p className="text-xs font-semibold text-slate-300 mt-1 truncate">
+                    {requisition.requisition_no}_gst.pdf
+                  </p>
+                </div>
+                {requisition.gst_bill_pdf_signed_url ? (
+                  <a
+                    href={requisition.gst_bill_pdf_signed_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-3 py-2 bg-white/5 hover:bg-white/10 text-center rounded-xl text-[10px] uppercase tracking-wider font-extrabold border border-white/5 transition block text-slate-300 hover:text-slate-100"
+                  >
+                    Open GST Bill PDF
+                  </a>
+                ) : (
+                  <span className="text-[10px] text-red-400 mt-2">No PDF invoice uploaded</span>
+                )}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-    </Modal>
-    {showRouteModal && (
-      <PaymentRouteModal
-        requisition={requisition}
-        onClose={() => setShowRouteModal(false)}
-        onChooseRoute={handleChooseRoute}
-      />
-    )}
+      </Modal>
+      {showRouteModal && (
+        <PaymentRouteModal
+          requisition={requisition}
+          onClose={() => setShowRouteModal(false)}
+          onChooseRoute={handleChooseRoute}
+        />
+      )}
     </>
   );
 };
@@ -642,9 +666,10 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
       )}
 
       <form id="workflow-action-form" onSubmit={handleSubmit} className="space-y-4 text-left">
-        {requisition.material_main_head === 'Sub Contractor' && (
-          <SubcontractMeasurement submitted measurement={activeMeasurement} />
-        )}
+        {requisition.material_main_head === 'Sub Contractor' && !loadingMetrics && !reviewFiguresUnavailable &&
+          !requisitionDetail?.work_lines?.length && !reviewWorkLines.length && (
+            <SubcontractMeasurement submitted measurement={activeMeasurement} />
+          )}
         {reviewFiguresUnavailable && (
           <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
             Current subcontract progress and finance capacity are unavailable.
@@ -671,53 +696,59 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
             <p className="text-xs font-semibold text-slate-300 mt-0.5">{requisition.material_main_head}</p>
           </div>
           {requisition.material_main_head === 'Sub Contractor' && (
-            <div>
-              <p className="text-[9px] font-bold uppercase tracking-widest text-slate-500">Subcontractor</p>
-              <p className="text-xs font-semibold text-slate-300 mt-0.5">{requisition.material_sub_head} — {requisition.material_details}</p>
+            <div className="col-span-2">
+              <p className="text-[9px] font-bold uppercase tracking-widest text-slate-500">Subcontractor &amp; Work Scope</p>
+              <p className="text-xs font-semibold text-slate-300 mt-0.5">
+                {requisitionDetail?.subcontractor_name || requisition.subcontractor_name || requisition.material_details}
+                {' — '}
+                {reviewWorkLines.length > 0
+                  ? reviewWorkLines.map((l) => l.subcontract_work_master?.sub_head).filter(Boolean).join(', ')
+                  : `${requisition.material_sub_head}${requisition.subcontractor_name && requisition.material_details ? ` (${requisition.material_details})` : ''}`}
+              </p>
             </div>
           )}
           <div className="col-span-2 border-t border-white/5 pt-2 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-[11px] text-slate-400 font-semibold">
             <span>Approver: {approverName}</span>
             <span>Date: {systemDateStr}</span>
           </div>
-          {((requisitionDetail.requisition_pdf_signed_url || requisition.requisition_pdf_signed_url || requisition.requisition_pdf_url) || 
+          {((requisitionDetail.requisition_pdf_signed_url || requisition.requisition_pdf_signed_url || requisition.requisition_pdf_url) ||
             (requisitionDetail.gst_bill_pdf_signed_url || requisition.gst_bill_pdf_signed_url || requisition.gst_bill_pdf_url)) && (
-            <div className="col-span-2 border-t border-white/5 pt-2 flex flex-wrap gap-2">
-              {(requisitionDetail.requisition_pdf_signed_url || requisition.requisition_pdf_signed_url) ? (
-                <a
-                  href={requisitionDetail.requisition_pdf_signed_url || requisition.requisition_pdf_signed_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 rounded-xl text-[10px] uppercase tracking-wider font-extrabold border border-amber-500/30 transition inline-flex items-center gap-1.5"
-                >
-                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                  </svg>
-                  View Requisition PDF
-                </a>
-              ) : requisition.requisition_pdf_url && (
-                <span className="text-[10px] text-slate-500 italic py-1">Loading Requisition PDF...</span>
-              )}
-
-              {(requisitionDetail.gst_bill === 'Yes' || requisition.gst_bill === 'Yes') && (
-                (requisitionDetail.gst_bill_pdf_signed_url || requisition.gst_bill_pdf_signed_url) ? (
+              <div className="col-span-2 border-t border-white/5 pt-2 flex flex-wrap gap-2">
+                {(requisitionDetail.requisition_pdf_signed_url || requisition.requisition_pdf_signed_url) ? (
                   <a
-                    href={requisitionDetail.gst_bill_pdf_signed_url || requisition.gst_bill_pdf_signed_url}
+                    href={requisitionDetail.requisition_pdf_signed_url || requisition.requisition_pdf_signed_url}
                     target="_blank"
                     rel="noreferrer"
-                    className="px-3 py-1.5 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 rounded-xl text-[10px] uppercase tracking-wider font-extrabold border border-indigo-500/30 transition inline-flex items-center gap-1.5"
+                    className="px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 rounded-xl text-[10px] uppercase tracking-wider font-extrabold border border-amber-500/30 transition inline-flex items-center gap-1.5"
                   >
                     <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                     </svg>
-                    View GST Bill PDF
+                    View Requisition PDF
                   </a>
-                ) : (requisitionDetail.gst_bill_pdf_url || requisition.gst_bill_pdf_url) && (
-                  <span className="text-[10px] text-slate-500 italic py-1">Loading GST Bill PDF...</span>
-                )
-              )}
-            </div>
-          )}
+                ) : requisition.requisition_pdf_url && (
+                  <span className="text-[10px] text-slate-500 italic py-1">Loading Requisition PDF...</span>
+                )}
+
+                {(requisitionDetail.gst_bill === 'Yes' || requisition.gst_bill === 'Yes') && (
+                  (requisitionDetail.gst_bill_pdf_signed_url || requisition.gst_bill_pdf_signed_url) ? (
+                    <a
+                      href={requisitionDetail.gst_bill_pdf_signed_url || requisition.gst_bill_pdf_signed_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3 py-1.5 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 rounded-xl text-[10px] uppercase tracking-wider font-extrabold border border-indigo-500/30 transition inline-flex items-center gap-1.5"
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      </svg>
+                      View GST Bill PDF
+                    </a>
+                  ) : (requisitionDetail.gst_bill_pdf_url || requisition.gst_bill_pdf_url) && (
+                    <span className="text-[10px] text-slate-500 italic py-1">Loading GST Bill PDF...</span>
+                  )
+                )}
+              </div>
+            )}
         </div>
 
         {/* Beneficiary Details - 2x2 Matrix matching entry layout */}
@@ -862,14 +893,14 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
                 <p className="text-sm font-semibold">Total approval {formatCurrency(workApprovalTotal)}</p>
               </div>
             ) : (
-            <FormattedCurrencyInput
-              label="Approved Amount (₹)"
-              value={approvedAmount}
-              onValueChange={(val) => setApprovedAmount(val)}
-              placeholder="0.00"
-              required
-              disabled={submitting}
-            />
+              <FormattedCurrencyInput
+                label="Approved Amount (₹)"
+                value={approvedAmount}
+                onValueChange={(val) => setApprovedAmount(val)}
+                placeholder="0.00"
+                required
+                disabled={submitting}
+              />
 
             )}
 
@@ -1044,6 +1075,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
   const [subcontractorId, setSubcontractorId] = useState('');
   const [subcontractWorkId, setSubcontractWorkId] = useState('');
   const [selectedWorkAmounts, setSelectedWorkAmounts] = useState({});
+  const [workClaims, setWorkClaims] = useState({});
   const selectedWorkIds = Object.keys(selectedWorkAmounts);
   const combinedWork = materialHead === 'Sub Contractor' && selectedWorkIds.length > 1;
   const [measurement, setMeasurement] = useState(emptyMeasurement);
@@ -1058,18 +1090,26 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
     Boolean(selectedWO && subcontractorId && subcontractWorkId);
   const progressPeriodFrom = validPeriod && periodFrom ? periodFrom : undefined;
   const progressPeriodTo = validPeriod && periodTo ? periodTo : undefined;
-  const progressQueries = useQueries({ queries: hasSubcontractScope && validPeriod ? selectedWorkIds.map((workId) => ({
-    queryKey: ['subcontract-requisition-progress', selectedWO, subcontractorId, workId, progressPeriodFrom, progressPeriodTo],
-    queryFn: async ({ signal }) => (await getSubcontractRequisitionProgress({
-      work_order_no: selectedWO,
-      subcontractor_id: subcontractorId,
-      subcontract_work_id: workId,
-      work_period_from: progressPeriodFrom,
-      work_period_to: progressPeriodTo
-    }, signal)).data.progress,
-    staleTime: 0,
-    refetchOnWindowFocus: true
-  })) : [] });
+  const progressQueries = useQueries({
+    queries: hasSubcontractScope && validPeriod ? selectedWorkIds.map((workId) => ({
+      queryKey: ['subcontract-requisition-progress', selectedWO, subcontractorId, workId, progressPeriodFrom, progressPeriodTo],
+      queryFn: async ({ signal }) => (await getSubcontractRequisitionProgress({
+        work_order_no: selectedWO,
+        subcontractor_id: subcontractorId,
+        subcontract_work_id: workId,
+        work_period_from: progressPeriodFrom,
+        work_period_to: progressPeriodTo
+      }, signal)).data.progress,
+      staleTime: 0,
+      refetchOnWindowFocus: true
+    })) : []
+  });
+  const workCapacityQueries = useQueries({
+    queries: combinedWork && hasSubcontractScope ? selectedWorkIds.map((workId) => ({
+      queryKey: ['subcontract-finance-capacity', selectedWO, subcontractorId, workId],
+      queryFn: async () => (await getSubcontractFinanceCapacity(selectedWO, subcontractorId, workId)).data.capacity
+    })) : []
+  });
   const progressQuery = combinedWork ? undefined : progressQueries[0];
   const claimWarningId = useId();
   const periodLoggedQty = progressQuery?.data?.period_logged_qty;
@@ -1217,6 +1257,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
     setSubcontractorId('');
     setSubcontractWorkId('');
     setSelectedWorkAmounts({});
+    setWorkClaims({});
     setMeasurement(emptyMeasurement);
     setMaterialSubHead('');
     setMaterialDetails('');
@@ -1341,7 +1382,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
 
   useEffect(() => {
     let isCurrent = true;
-    if (materialHead !== 'Sub Contractor' || !selectedWO || !subcontractorId || !subcontractWorkId) {
+    if (combinedWork || materialHead !== 'Sub Contractor' || !selectedWO || !subcontractorId || !subcontractWorkId) {
       setSubcontractorCapacityMetrics(null);
       return;
     }
@@ -1375,7 +1416,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
     return () => {
       isCurrent = false;
     };
-  }, [materialHead, selectedWO, subcontractorId, subcontractWorkId]);
+  }, [combinedWork, materialHead, selectedWO, subcontractorId, subcontractWorkId]);
 
   // Auto-lookup project geographical and estimate data during render
   const projectMetadata = (() => {
@@ -1640,7 +1681,8 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
         setError('Provide both work dates in order, through today in IST.');
         return;
       }
-      if (claimedQty.trim() && !/^\d{1,14}(\.\d{1,4})?$/.test(claimedQty.trim())) {
+      const claims = combinedWork ? selectedWorkIds.map((id) => workClaims[id] || '') : [claimedQty];
+      if (claims.some((value) => value.trim() && !/^\d{1,14}(\.\d{1,4})?$/.test(value.trim()))) {
         setError('Claimed quantity must be nonnegative with up to four decimal places.');
         return;
       }
@@ -1705,9 +1747,12 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
         material_details: materialHead === 'Sub Contractor' ? materialDetails.trim() : undefined,
         subcontractor_id: materialHead === 'Sub Contractor' ? subcontractorId : undefined,
         subcontract_work_id: materialHead === 'Sub Contractor' && !combinedWork ? subcontractWorkId : undefined,
-        ...(combinedWork && { work_lines: selectedWorkIds.map((id) => ({
-          subcontract_work_id: id, requested_amount: selectedWorkAmounts[id]
-        })) }),
+        ...(combinedWork && {
+          work_lines: selectedWorkIds.map((id) => ({
+            subcontract_work_id: id, requested_amount: selectedWorkAmounts[id],
+            ...(workClaims[id]?.trim() && { claimed_work_qty: workClaims[id].trim() })
+          }))
+        }),
         ...(materialHead === 'Sub Contractor' && {
           work_period_from: periodFrom || undefined,
           work_period_to: periodTo || undefined,
@@ -1960,6 +2005,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
               setSubcontractorId('');
               setSubcontractWorkId('');
               setSelectedWorkAmounts({});
+              setWorkClaims({});
               setMeasurement(emptyMeasurement);
             }}
             required
@@ -1986,7 +2032,8 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                   const newSubId = e.target.value;
                   setSubcontractorId(newSubId);
                   setSubcontractWorkId('');
-              setSelectedWorkAmounts({});
+                  setSelectedWorkAmounts({});
+                  setWorkClaims({});
                   setMeasurement(emptyMeasurement);
                   setMaterialSubHead('');
                   setMaterialDetails('');
@@ -1998,8 +2045,8 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                   {loadingSubcontractors
                     ? '-- Loading Subcontractors... --'
                     : activeSubcontractors.length === 0
-                    ? '-- No Approved Subcontractors for this Work Order --'
-                    : '-- Select Subcontractor --'}
+                      ? '-- No Approved Subcontractors for this Work Order --'
+                      : '-- Select Subcontractor --'}
                 </option>
                 {activeSubcontractors.map((sub) => (
                   <option key={sub.id} value={sub.id}>
@@ -2008,36 +2055,126 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                 ))}
               </Select>
 
-              <fieldset className="space-y-2" disabled={submitting || !subcontractorId || loadingSubcontractors}>
-                <legend className="text-xs font-semibold">Subcontract Work</legend>
-                {availableSubcontractWorks.map((work) => (
-                  <div key={work.id} className="rounded-xl border border-slate-400/20 p-3">
-                    <label className="flex items-center gap-2 text-sm">
-                      <input type="checkbox" checked={Object.hasOwn(selectedWorkAmounts, work.id)}
-                        onChange={(event) => {
-                          const next = { ...selectedWorkAmounts };
-                          if (event.target.checked) next[work.id] = selectedWorkIds.length ? '' : singleAmount;
-                          else delete next[work.id];
-                          setSelectedWorkAmounts(next);
-                          const first = availableSubcontractWorks.find(({ id }) => Object.hasOwn(next, id));
-                          setSubcontractWorkId(first?.id || '');
-                          setMaterialSubHead(first?.sub_head || '');
-                          setMaterialDetails(first?.material_details || '');
-                          setMeasurement((current) => ({ ...current, claimed: '' }));
-                        }} />
-                      {work.sub_head} · {work.material_details} {work.unit && `(${work.unit})`}
-                    </label>
-                    {combinedWork && Object.hasOwn(selectedWorkAmounts, work.id) && (
-                      <FormattedCurrencyInput label={`Requested amount for ${work.sub_head} (₹)`}
-                        value={selectedWorkAmounts[work.id]}
-                        onValueChange={(value) => setSelectedWorkAmounts((amounts) => ({ ...amounts, [work.id]: value }))}
-                      />
-                    )}
+              <fieldset className="space-y-2.5" disabled={submitting || !subcontractorId || loadingSubcontractors}>
+                <legend className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                  Subcontract Work
+                </legend>
+                {availableSubcontractWorks.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>
+                      {selectedWorkIds.length > 1
+                        ? 'Multi-work combined requisition · totals auto-sum below'
+                        : 'Select one or more approved works'}
+                    </span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/20">
+                      {selectedWorkIds.length > 0
+                        ? `${selectedWorkIds.length} of ${availableSubcontractWorks.length} selected`
+                        : `${availableSubcontractWorks.length} available`}
+                    </span>
                   </div>
-                ))}
+                )}
+
+                <div className="space-y-2.5">
+                  {availableSubcontractWorks.map((work) => {
+                    const isSelected = Object.hasOwn(selectedWorkAmounts, work.id);
+                    const capacityQuery = workCapacityQueries[selectedWorkIds.indexOf(work.id)];
+                    return (
+                      <div
+                        key={work.id}
+                        className={`rounded-2xl border transition-all duration-200 overflow-hidden bg-white/[0.02] ${isSelected
+                            ? 'border-indigo-500/50 shadow-sm shadow-indigo-500/10'
+                            : 'border-white/10 hover:border-indigo-400/50'
+                          }`}
+                      >
+                        <label
+                          className={`flex items-center gap-3 px-3.5 py-3 min-h-[44px] cursor-pointer select-none transition-colors ${isSelected ? 'bg-indigo-500/[0.06]' : ''
+                            }`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="peer sr-only"
+                            checked={isSelected}
+                            onChange={(event) => {
+                              const next = { ...selectedWorkAmounts };
+                              if (event.target.checked) next[work.id] = selectedWorkIds.length ? '' : singleAmount;
+                              else delete next[work.id];
+                              setSelectedWorkAmounts(next);
+                              const first = availableSubcontractWorks.find(({ id }) => Object.hasOwn(next, id));
+                              setSubcontractWorkId(first?.id || '');
+                              setMaterialSubHead(first?.sub_head || '');
+                              setMaterialDetails(first?.material_details || '');
+                              if (event.target.checked && selectedWorkIds.length === 1) {
+                                setWorkClaims({ [selectedWorkIds[0]]: claimedQty });
+                              } else if (!event.target.checked) {
+                                setWorkClaims((current) => {
+                                  const remaining = { ...current };
+                                  delete remaining[work.id];
+                                  return remaining;
+                                });
+                              }
+                              setMeasurement((current) => ({
+                                ...current, claimed: Object.keys(next).length === 1 ? workClaims[first.id] || '' : ''
+                              }));
+                            }}
+                          />
+                          <span
+                            aria-hidden="true"
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-all duration-150 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500 peer-focus-visible:ring-offset-2 peer-disabled:opacity-50 ${isSelected
+                                ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm shadow-indigo-500/30'
+                                : 'bg-slate-900/80 border-white/20 text-transparent'
+                              }`}
+                          >
+                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                            </svg>
+                          </span>
+
+                          <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-slate-100 leading-snug">
+                              {work.sub_head}{' '}
+                              <span className="text-slate-400 font-normal">·</span>{' '}
+                              <span className="font-medium text-slate-300">{work.material_details}</span>
+                            </span>
+                            {work.unit && (
+                              <span className="shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider font-mono bg-white/5 text-slate-300 border border-white/10">
+                                {work.unit}
+                              </span>
+                            )}
+                          </div>
+                        </label>
+
+                        {combinedWork && isSelected && (
+                          <div className="px-3.5 pb-3.5 pt-2.5 border-t border-indigo-500/15">
+                            <FormattedCurrencyInput
+                              label={`Requested amount for ${work.sub_head} (₹)`}
+                              value={selectedWorkAmounts[work.id]}
+                              onValueChange={(value) => setSelectedWorkAmounts((amounts) => ({ ...amounts, [work.id]: value }))}
+                              size="sm"
+                              placeholder="0.00"
+                              iconLeft={<span className="text-xs font-bold font-mono text-indigo-500 dark:text-indigo-400">₹</span>}
+                              className="font-mono"
+                            />
+                            <p className="mt-2 text-xs text-slate-400">
+                              Effective available for this work{' '}
+                              <span className="font-semibold text-slate-200">
+                                {capacityQuery?.isPending ? 'Loading…'
+                                  : capacityQuery?.data?.effective_available_capacity != null
+                                    ? formatCurrency(capacityQuery.data.effective_available_capacity)
+                                    : 'Unavailable'}
+                              </span>
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
                 {availableSubcontractWorks.length === 0 && (
-                  <p className="text-xs text-slate-400">{loadingSubcontractors ? 'Loading approved works…' :
-                    subcontractorId ? 'No approved work for this subcontractor.' : 'Select a subcontractor first.'}</p>
+                  <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.01] px-4 py-3 text-xs text-slate-400">
+                    {loadingSubcontractors ? 'Loading approved works…' :
+                      subcontractorId ? 'No approved work for this subcontractor.' : 'Select a subcontractor first.'}
+                  </div>
                 )}
               </fieldset>
             </>
@@ -2164,7 +2301,19 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                 const work = availableSubcontractWorks.find(({ id }) => id === workId);
                 const title = combinedWork && work ? `${work.sub_head} · ${work.material_details}` : undefined;
                 return (
-                  <div key={workId}>
+                  <div key={workId} className="space-y-2">
+                    {combinedWork && (
+                      <Input label={`Claimed quantity for ${title || 'work'}`} size="sm" inputMode="decimal"
+                        value={workClaims[workId] || ''} disabled={submitting}
+                        onChange={(event) => setWorkClaims({ ...workClaims, [workId]: event.target.value })} />
+                    )}
+                    {combinedWork && !query.isFetching && !query.isError &&
+                      query.data?.effective_unit_rate != null &&
+                      /^\d{1,14}(\.\d{1,4})?$/.test((workClaims[workId] || '').trim()) && (
+                      <p className="text-xs">Indicative claimed value {formatCurrency(
+                        Number(workClaims[workId]) * Number(query.data.effective_unit_rate)
+                      )}</p>
+                    )}
                     {query.isFetching ? (
                       <p role="status" className="text-xs text-slate-400">{title ? `Loading logged work for ${title}…` : 'Loading logged work…'}</p>
                     ) : query.isError ? (
@@ -2611,7 +2760,7 @@ const Requisitions = () => {
   // Filter requisitions list based on search bar and currentTab
   const getFilteredRequisitions = () => {
     let list = [...requisitions];
-    
+
     if (currentTab === 'pending') {
       list = list.filter(r => r.requisition_status === 'Pending');
     } else if (currentTab === 'approved') {
@@ -2658,561 +2807,556 @@ const Requisitions = () => {
     <>
       <div className="flex-grow flex flex-col min-w-0 overflow-hidden">
         <main className="flex-grow p-6 md:p-10 overflow-y-auto w-full relative z-10">
-        
-        {/* Page Header */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6 mb-8 pb-6 border-b border-white/5">
-          <div className="text-left">
-            <span className="text-[10px] uppercase font-bold tracking-widest text-amber-500 font-mono">
-              Government Division · Requisition
-            </span>
-            <h1 className="text-3xl font-extrabold tracking-tight text-slate-100 mt-1">Requisition Management</h1>
-            <p className="text-xs text-slate-400 font-medium mt-1.5">
-              Submit and manage payment requisitions against estimate work orders.
-            </p>
-          </div>
-          {isCreator && (
-            <Button
-              onClick={() => setShowCreateModal(true)}
-              size="sm"
-              icon={
-                <svg className="w-4 h-4 stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                </svg>
-              }
-            >
-              New Requisition
-            </Button>
-          )}
-        </div>
 
-        {/* Stat Cards Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          {[
-            { label: 'Total Requisitions', value: totalCount, accent: 'from-indigo-500/20 to-indigo-500/5', border: 'border-indigo-500/20' },
-            { label: 'Pending Authority', value: pendingCount, accent: 'from-amber-500/20 to-amber-500/5', border: 'border-amber-500/20' },
-            { label: 'Approved Requests', value: approvedCount, accent: 'from-emerald-500/20 to-emerald-500/5', border: 'border-emerald-500/20' },
-            { label: 'Hold / Cancelled / Rejected', value: holdOrCancelCount, accent: 'from-red-500/20 to-red-500/5', border: 'border-red-500/20' },
-          ].map(({ label, value, accent, border }) => (
-            <div key={label} className={`glass-panel rounded-2xl p-5 border ${border} bg-gradient-to-br ${accent} text-left`}>
-              <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{label}</p>
-              <p className="font-black text-slate-100 mt-1.5 text-3xl tabular-nums">{value}</p>
+          {/* Page Header */}
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6 mb-8 pb-6 border-b border-white/5">
+            <div className="text-left">
+              <span className="text-[10px] uppercase font-bold tracking-widest text-amber-500 font-mono">
+                Government Division · Requisition
+              </span>
+              <h1 className="text-3xl font-extrabold tracking-tight text-slate-100 mt-1">Requisition Management</h1>
+              <p className="text-xs text-slate-400 font-medium mt-1.5">
+                Submit and manage payment requisitions against estimate work orders.
+              </p>
             </div>
-          ))}
-        </div>
-
-        {/* Active Project specific ledger or Main dashboard views */}
-        {activeWO ? (
-          <div className="space-y-6 animate-fadeIn text-left">
-            {/* Header / Back button */}
-            <div className="flex justify-between items-center">
+            {isCreator && (
               <Button
-                variant="secondary"
+                onClick={() => setShowCreateModal(true)}
                 size="sm"
-                onClick={() => setActiveWO(null)}
+                icon={
+                  <svg className="w-4 h-4 stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                  </svg>
+                }
               >
-                &larr; Back to Projects Directory
+                New Requisition
               </Button>
-              <Badge variant={activeWO.status === 'Running' ? 'emerald' : activeWO.status === 'Closed' ? 'red' : 'amber'}>
-                Status: {activeWO.status}
-              </Badge>
-            </div>
-
-            {/* Project Metadata Snapshots */}
-            <div className="glass-panel p-5 rounded-3xl border border-white/5 space-y-4">
-              <span className="text-[9px] uppercase font-black tracking-widest text-amber-500 font-mono block">Project Snapshot Metadata</span>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <Input label="State / District" disabled value={`${activeWO.state} / ${activeWO.district}`} size="sm" />
-                <Input label="Area Code (Zone)" disabled value={activeWO.area_code || 'N/A'} size="sm" />
-                <Input label="Department" disabled value={activeWO.department} size="sm" />
-                <Input label="Work Order No." disabled value={activeWO.work_order_no} size="sm" className="font-mono" />
-              </div>
-              <TextArea
-                label="Site Details"
-                disabled
-                value={activeWO.site_details}
-                rows={2}
-                size="sm"
-              />
-            </div>
-
-            {/* Requisitions for this WO */}
-            <div className="glass-panel rounded-3xl overflow-hidden shadow-2xl border border-white/5 bg-gradient-to-br from-white/[0.01] to-transparent">
-              <div className="p-4 border-b border-white/5 flex justify-between items-center bg-white/[0.01]">
-                <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">Requisitions Ledger for {activeWO.work_order_no}</span>
-                <span className="text-[10px] font-mono font-bold text-amber-500">
-                  Total: {requisitions.filter(r => r.work_order_no === activeWO.work_order_no).length} records
-                </span>
-              </div>
-              
-              {requisitions.filter(r => r.work_order_no === activeWO.work_order_no).length === 0 ? (
-                <div className="text-center p-20 text-slate-500 text-xs uppercase font-extrabold tracking-widest">
-                  No requisitions submitted for this work order yet.
-                </div>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow hover={false}>
-                      {['Requisition No.', 'Material Head', 'Amount', 'Status', 'Payment Office', 'Submitted Date', 'Actions'].map((h) => (
-                        <TableCell key={h} isHeader={true}>
-                          {h}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {requisitions.filter(r => r.work_order_no === activeWO.work_order_no).map((req) => {
-                      const isPending = req.requisition_status === 'Pending';
-                      const isHold = req.requisition_status === 'Hold';
-                      const financialState = getRequisitionFinancialState(req);
-                      const isOwner = req.requester_user_id === user?.mobile_number;
-                      const isAdmin = user?.role === 'admin';
-                      const canCancel = isPending && (isOwner || isAdmin);
-                      return (
-                        <TableRow key={req.requisition_id}>
-                          <TableCell className="font-mono font-semibold text-slate-100">
-                            {req.requisition_no}
-                          </TableCell>
-                          <TableCell className="text-slate-300 font-semibold">
-                            {req.material_main_head}
-                          </TableCell>
-                          <TableCell className="font-mono font-bold text-amber-500">
-                            {req.requisition_status === 'Approved'
-                              ? formatCurrency(req.approved_amount ?? req.requisition_amount)
-                              : formatCurrency(req.requisition_amount)
-                            }
-                          </TableCell>
-                          <TableCell>
-                            <StatusBadge status={financialState.status} />
-                          </TableCell>
-                          <TableCell className="text-xs text-slate-300">{formatPaymentOffice(req.payment_destination)}</TableCell>
-                          <TableCell className="text-[11px] text-slate-500">
-                            {formatDate(req.created_at)}
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-2 opacity-60 group-hover:opacity-100 transition-opacity duration-200">
-                              <Button
-                                variant="glass"
-                                size="xs"
-                                onClick={() => setActiveReqId(req.requisition_id)}
-                              >
-                                View Details
-                              </Button>
-                              {(isPending || isHold) && ['zo', 'ho', 'admin'].includes(user?.role) && (
-                                <Button
-                                  variant="glass"
-                                  size="xs"
-                                  className="text-amber-400 hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/20"
-                                  onClick={() => setActionTargetReq(req)}
-                                >
-                                  Take Action
-                                </Button>
-                              )}
-                              {req.requisition_status === 'Approved' && !req.payment_destination && ['zo', 'admin'].includes(user?.role) && (
-                                <Button
-                                  variant="glass"
-                                  size="xs"
-                                  className="text-indigo-400 hover:text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 border-indigo-500/20"
-                                  onClick={() => setRouteTargetReq(req)}
-                                >
-                                  Choose Payment Route
-                                </Button>
-                              )}
-                              {canCancel && (
-                                <Button
-                                  variant="danger"
-                                  size="xs"
-                                  onClick={() => setCancelTarget({ id: req.requisition_id, no: req.requisition_no })}
-                                >
-                                  Cancel
-                                </Button>
-                              )}
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              )}
-
-              {/* Aggregated ledger summary metrics for this WO */}
-              <div className="p-4 border-t border-white/5 bg-amber-950/5 border-l border-r border-b rounded-b-3xl">
-                <span className="text-[9px] uppercase font-black tracking-widest text-amber-400 font-mono">Ledger Aggregated Summary Metrics</span>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-2 text-center">
-                  <div className="p-3 rounded-2xl bg-black/40 border border-white/5">
-                    <p className="text-[8px] font-bold uppercase tracking-widest text-slate-500">Total Requested</p>
-                    <p className="text-xs font-mono font-extrabold text-slate-100 mt-2">
-                      {formatCurrency(
-                        requisitions
-                          .filter(r => r.work_order_no === activeWO.work_order_no && r.requisition_status !== 'Cancelled')
-                          .reduce((sum, r) => sum + Number(r.requisition_amount), 0)
-                      )}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-2xl bg-black/40 border border-white/5">
-                    <p className="text-[8px] font-bold uppercase tracking-widest text-slate-500">Pending Approval</p>
-                    <p className="text-xs font-mono font-extrabold text-amber-500 mt-2">
-                      {formatCurrency(
-                        requisitions
-                          .filter(r => r.work_order_no === activeWO.work_order_no && r.requisition_status === 'Pending')
-                          .reduce((sum, r) => sum + Number(r.requisition_amount), 0)
-                      )}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-2xl bg-black/40 border border-white/5">
-                    <p className="text-[8px] font-bold uppercase tracking-widest text-slate-500">Approved Value</p>
-                    <p className="text-xs font-mono font-extrabold text-emerald-400 mt-2">
-                      {formatCurrency(
-                        requisitions
-                          .filter(r => r.work_order_no === activeWO.work_order_no && r.requisition_status === 'Approved')
-                          .reduce((sum, r) => sum + Number(r.approved_amount ?? r.requisition_amount), 0)
-                      )}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-2xl bg-black/40 border border-white/5">
-                    <p className="text-[8px] font-bold uppercase tracking-widest text-slate-500">Hold / Cancelled</p>
-                    <p className="text-xs font-mono font-extrabold text-red-400 mt-2">
-                      {formatCurrency(
-                        requisitions
-                          .filter(r => r.work_order_no === activeWO.work_order_no && (['Hold', 'Cancelled', 'Rejected'].includes(r.requisition_status) || r.payment_status === 'REJECTED'))
-                          .reduce((sum, r) => sum + Number(r.requisition_amount), 0)
-                      )}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
+            )}
           </div>
-        ) : (
-          <div className="space-y-6 animate-fadeIn">
-            {/* Search Bar, Tabs & Refresh */}
-            <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4 mb-5">
-              <div className="flex flex-wrap items-center gap-1 glass-panel p-1 rounded-xl border border-white/5">
-                <button
-                  onClick={() => setCurrentTab('pending')}
-                  className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all duration-200 ${
-                    currentTab === 'pending'
-                      ? 'bg-white/10 text-slate-100 border border-white/10'
-                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                  }`}
+
+          {/* Stat Cards Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+            {[
+              { label: 'Total Requisitions', value: totalCount, accent: 'from-indigo-500/20 to-indigo-500/5', border: 'border-indigo-500/20' },
+              { label: 'Pending Authority', value: pendingCount, accent: 'from-amber-500/20 to-amber-500/5', border: 'border-amber-500/20' },
+              { label: 'Approved Requests', value: approvedCount, accent: 'from-emerald-500/20 to-emerald-500/5', border: 'border-emerald-500/20' },
+              { label: 'Hold / Cancelled / Rejected', value: holdOrCancelCount, accent: 'from-red-500/20 to-red-500/5', border: 'border-red-500/20' },
+            ].map(({ label, value, accent, border }) => (
+              <div key={label} className={`glass-panel rounded-2xl p-5 border ${border} bg-gradient-to-br ${accent} text-left`}>
+                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{label}</p>
+                <p className="font-black text-slate-100 mt-1.5 text-3xl tabular-nums">{value}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* Active Project specific ledger or Main dashboard views */}
+          {activeWO ? (
+            <div className="space-y-6 animate-fadeIn text-left">
+              {/* Header / Back button */}
+              <div className="flex justify-between items-center">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setActiveWO(null)}
                 >
-                  Pending ({requisitions.filter(r => r.requisition_status === 'Pending').length})
-                </button>
-                <button
-                  onClick={() => setCurrentTab('approved')}
-                  className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all duration-200 ${
-                    currentTab === 'approved'
-                      ? 'bg-white/10 text-slate-100 border border-white/10'
-                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                  }`}
-                >
-                  Approved ({approvedCount})
-                </button>
-                <button
-                  onClick={() => setCurrentTab('hold')}
-                  className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all duration-200 ${
-                    currentTab === 'hold'
-                      ? 'bg-white/10 text-slate-100 border border-white/10'
-                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                  }`}
-                >
-                  Hold / Rejected ({holdOrCancelCount})
-                </button>
-                <button
-                  onClick={() => setCurrentTab('all')}
-                  className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all duration-200 ${
-                    currentTab === 'all'
-                      ? 'bg-white/10 text-slate-100 border border-white/10'
-                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                  }`}
-                >
-                  All ({requisitions.length})
-                </button>
-                <button
-                  onClick={() => setCurrentTab('directory')}
-                  className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all duration-200 ${
-                    currentTab === 'directory'
-                      ? 'bg-white/10 text-slate-100 border border-white/10'
-                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                  }`}
-                >
-                  Projects Directory ({
-                    projects.filter(p =>
-                      estimates.some(e => e.work_order_no === p.work_order_no && e.estimate_status === 'Final Approved')
-                    ).length
-                  })
-                </button>
+                  &larr; Back to Projects Directory
+                </Button>
+                <Badge variant={activeWO.status === 'Running' ? 'emerald' : activeWO.status === 'Closed' ? 'red' : 'amber'}>
+                  Status: {activeWO.status}
+                </Badge>
               </div>
 
-              {currentTab !== 'directory' && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <Input
-                    type="text"
-                    placeholder="Search requisitions…"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    size="sm"
-                    iconLeft={
-                      <svg className="w-4 h-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                      </svg>
-                    }
-                    containerClassName="w-48 sm:w-60"
-                  />
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-slate-500 font-bold uppercase">Show:</span>
-                    <select
-                      value={pageSize}
-                      onChange={handlePageSizeChange}
-                      className="px-2.5 py-1.5 rounded-xl text-xs bg-slate-950/80 border border-white/10 text-slate-300 focus:outline-none focus:border-amber-500/50 font-bold cursor-pointer"
-                    >
-                      <option value={5}>5 / pg</option>
-                      <option value={10}>10 / pg</option>
-                      <option value={20}>20 / pg</option>
-                      <option value={50}>50 / pg</option>
-                    </select>
-                  </div>
-
-                  {user?.role?.toLowerCase() !== 'je' && (
-                    <Button
-                      onClick={() => setShowExportModal(true)}
-                      title="Export Expenditure Sheet"
-                      variant="glass"
-                      size="sm"
-                      className="border-white/10 hover:border-amber-500/30 text-slate-300 hover:text-amber-400"
-                    >
-                      <svg className="w-3.5 h-3.5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                      </svg>
-                      Export Expenditure Sheet
-                    </Button>
-                  )}
-
-                  <Button
-                    variant="glass"
-                    size="sm"
-                    onClick={() => queryClient.invalidateQueries({ queryKey: ['requisitions'] })}
-                    title="Refresh"
-                    icon={
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                      </svg>
-                    }
-                  />
+              {/* Project Metadata Snapshots */}
+              <div className="glass-panel p-5 rounded-3xl border border-white/5 space-y-4">
+                <span className="text-[9px] uppercase font-black tracking-widest text-amber-500 font-mono block">Project Snapshot Metadata</span>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                  <Input label="State / District" disabled value={`${activeWO.state} / ${activeWO.district}`} size="sm" />
+                  <Input label="Area Code (Zone)" disabled value={activeWO.area_code || 'N/A'} size="sm" />
+                  <Input label="Department" disabled value={activeWO.department} size="sm" />
+                  <Input label="Work Order No." disabled value={activeWO.work_order_no} size="sm" className="font-mono" />
                 </div>
-              )}
-            </div>
-
-            {currentTab === 'directory' ? (
-              <div className="space-y-6 animate-fadeIn">
-                {/* Search filters */}
-                <div className="glass-panel p-5 rounded-3xl border border-white/5 flex flex-col gap-4 text-left">
-                  <span className="text-[10px] uppercase font-bold tracking-widest text-slate-400">Filter Projects Directory</span>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                    <Input
-                      type="text"
-                      value={dirSearchWO}
-                      onChange={(e) => setDirSearchWO(e.target.value)}
-                      placeholder="Search Estimate or WO..."
-                      size="sm"
-                      label="Estimate / Work Order No"
-                    />
-                    <Input
-                      type="text"
-                      value={dirSearchDept}
-                      onChange={(e) => setDirSearchDept(e.target.value)}
-                      placeholder="Filter by Department..."
-                      size="sm"
-                      label="Department"
-                    />
-                    <Input
-                      type="text"
-                      value={dirSearchZone}
-                      onChange={(e) => setDirSearchZone(e.target.value)}
-                      placeholder="Filter by Zone/Area..."
-                      size="sm"
-                      label="Zone / Area"
-                    />
-                    <Select
-                      value={dirFilterStatus}
-                      onChange={(e) => setDirFilterStatus(e.target.value)}
-                      size="sm"
-                      label="Project Status"
-                    >
-                      <option value="">All Statuses</option>
-                      <option value="Running">Running</option>
-                      <option value="Closed">Closed</option>
-                      <option value="Complete Under Maintenance">Complete Under Maintenance</option>
-                    </Select>
-                  </div>
-                </div>
-
-                {/* Grid layout list */}
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {filteredProjects.length === 0 ? (
-                    <div className="col-span-full p-10 text-center text-slate-500 font-medium italic glass-panel rounded-3xl">
-                      No projects matched directory filters.
-                    </div>
-                  ) : (
-                    filteredProjects.map((proj) => (
-                      <div
-                        key={proj.work_order_no}
-                        onClick={() => setActiveWO(proj)}
-                        className="glass-panel glass-card-hover p-6 rounded-3xl border border-white/5 cursor-pointer relative overflow-hidden flex flex-col justify-between min-h-[200px] text-left font-sans text-slate-100"
-                      >
-                        <div>
-                          <div className="flex justify-between items-start mb-3">
-                            <span className="text-[9px] font-bold uppercase tracking-widest text-amber-500 font-mono truncate max-w-[200px]" title={proj.department}>
-                              {proj.department}
-                            </span>
-                            <Badge variant={proj.status === 'Running' ? 'emerald' : proj.status === 'Closed' ? 'red' : 'amber'} showDot={false}>
-                              {proj.status}
-                            </Badge>
-                          </div>
-                          
-                          <h3 className="text-sm font-extrabold text-slate-200 font-mono" title={proj.approvedEst?.estimate_no}>
-                            {proj.approvedEst?.estimate_no || 'No Approved Estimate'}
-                          </h3>
-                          <p className="text-[10px] text-slate-400 font-mono mt-1">
-                            WO: {proj.work_order_no}
-                          </p>
-                          <p className="text-xs text-slate-400 mt-2 truncate-2-lines min-h-[32px]">
-                            {proj.site_details}
-                          </p>
-                        </div>
-
-                        <div className="border-t border-white/5 pt-4 mt-4 flex items-center justify-between">
-                          <div className="flex flex-col">
-                            <span className="text-[8px] uppercase tracking-widest text-slate-500">Geography</span>
-                            <span className="text-xs text-slate-300 font-semibold mt-0.5">{proj.state} / {proj.district}</span>
-                          </div>
-                          <span className="text-[10px] font-bold text-amber-500 uppercase tracking-widest group-hover:translate-x-1 transition duration-200">
-                            Open Requisitions &rarr;
-                          </span>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
+                <TextArea
+                  label="Site Details"
+                  disabled
+                  value={activeWO.site_details}
+                  rows={2}
+                  size="sm"
+                />
               </div>
-            ) : (
-              /* Requisitions List Table */
-              <div className="glass-panel rounded-3xl overflow-hidden shadow-2xl border border-white/10 bg-[#0d131f]/90 backdrop-blur-xl min-h-[400px] flex flex-col">
-                {loading ? (
-                  <SkeletonTable rows={6} cols={7} />
-                ) : filteredRequisitions.length === 0 ? (
-                  <div className="text-center flex-1 flex items-center justify-center p-24 text-slate-400 text-xs uppercase font-extrabold tracking-widest">
-                    No requisitions matching parameters.
+
+              {/* Requisitions for this WO */}
+              <div className="glass-panel rounded-3xl overflow-hidden shadow-2xl border border-white/5 bg-gradient-to-br from-white/[0.01] to-transparent">
+                <div className="p-4 border-b border-white/5 flex justify-between items-center bg-white/[0.01]">
+                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">Requisitions Ledger for {activeWO.work_order_no}</span>
+                  <span className="text-[10px] font-mono font-bold text-amber-500">
+                    Total: {requisitions.filter(r => r.work_order_no === activeWO.work_order_no).length} records
+                  </span>
+                </div>
+
+                {requisitions.filter(r => r.work_order_no === activeWO.work_order_no).length === 0 ? (
+                  <div className="text-center p-20 text-slate-500 text-xs uppercase font-extrabold tracking-widest">
+                    No requisitions submitted for this work order yet.
                   </div>
                 ) : (
-                  <>
-                    <Table>
-                      <TableHeader className="bg-slate-900/90 border-b border-white/10">
-                        <TableRow hover={false} className="border-b border-white/10 bg-slate-900/90">
-                          {['Requisition No.', 'Work Order', 'Material Head', 'Amount', 'Status', 'Payment Office', 'Submitted Date', 'Actions'].map((h) => (
-                            <TableCell key={h} isHeader={true} className="text-slate-300 font-black uppercase tracking-widest text-[10px] py-4 bg-slate-900/90">
-                              {h}
+                  <Table>
+                    <TableHeader>
+                      <TableRow hover={false}>
+                        {['Requisition No.', 'Material Head', 'Amount', 'Status', 'Payment Office', 'Submitted Date', 'Actions'].map((h) => (
+                          <TableCell key={h} isHeader={true}>
+                            {h}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {requisitions.filter(r => r.work_order_no === activeWO.work_order_no).map((req) => {
+                        const isPending = req.requisition_status === 'Pending';
+                        const isHold = req.requisition_status === 'Hold';
+                        const financialState = getRequisitionFinancialState(req);
+                        const isOwner = req.requester_user_id === user?.mobile_number;
+                        const isAdmin = user?.role === 'admin';
+                        const canCancel = isPending && (isOwner || isAdmin);
+                        return (
+                          <TableRow key={req.requisition_id}>
+                            <TableCell className="font-mono font-semibold text-slate-100">
+                              {req.requisition_no}
                             </TableCell>
-                          ))}
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody className="divide-y divide-white/5">
-                        {paginatedRequisitions.map((req) => {
-                          const isPending = req.requisition_status === 'Pending';
-                          const isHold = req.requisition_status === 'Hold';
-                          const financialState = getRequisitionFinancialState(req);
-                          const isOwner = req.requester_user_id === user?.mobile_number;
-                          const isAdmin = user?.role === 'admin';
-                          const canCancel = isPending && (isOwner || isAdmin);
-                          return (
-                            <TableRow key={req.requisition_id} className="hover:bg-white/[0.04] transition-colors border-b border-white/5">
-                              <TableCell className="font-mono font-bold text-slate-100 text-xs">
-                                {req.requisition_no}
-                              </TableCell>
-                              <TableCell className="font-mono text-slate-300 font-semibold hover:text-amber-400 cursor-pointer transition-colors text-xs">
-                                {req.work_order_no}
-                              </TableCell>
-                              <TableCell className="text-slate-200 font-bold text-xs">
-                                {req.material_main_head}
-                              </TableCell>
-                              <TableCell className="font-mono font-black text-amber-400 text-sm tracking-tight">
-                                {req.requisition_status === 'Approved'
-                                  ? formatCurrency(req.approved_amount ?? req.requisition_amount)
-                                  : formatCurrency(req.requisition_amount)
-                                }
-                              </TableCell>
-                              <TableCell>
-                                <StatusBadge status={financialState.status} />
-                              </TableCell>
-                              <TableCell className="text-xs text-slate-300">{formatPaymentOffice(req.payment_destination)}</TableCell>
-                              <TableCell className="text-xs text-slate-300 font-medium">
-                                {formatDate(req.created_at)}
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex items-center gap-2 opacity-90 group-hover:opacity-100 transition-opacity duration-200">
-                                  {/* View details */}
+                            <TableCell className="text-slate-300 font-semibold">
+                              {req.material_main_head}
+                            </TableCell>
+                            <TableCell className="font-mono font-bold text-amber-500">
+                              {req.requisition_status === 'Approved'
+                                ? formatCurrency(req.approved_amount ?? req.requisition_amount)
+                                : formatCurrency(req.requisition_amount)
+                              }
+                            </TableCell>
+                            <TableCell>
+                              <StatusBadge status={financialState.status} />
+                            </TableCell>
+                            <TableCell className="text-xs text-slate-300">{formatPaymentOffice(req.payment_destination)}</TableCell>
+                            <TableCell className="text-[11px] text-slate-500">
+                              {formatDate(req.created_at)}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-2 opacity-60 group-hover:opacity-100 transition-opacity duration-200">
+                                <Button
+                                  variant="glass"
+                                  size="xs"
+                                  onClick={() => setActiveReqId(req.requisition_id)}
+                                >
+                                  View Details
+                                </Button>
+                                {(isPending || isHold) && ['zo', 'ho', 'admin'].includes(user?.role) && (
                                   <Button
                                     variant="glass"
                                     size="xs"
-                                    className="bg-white/10 hover:bg-white/20 text-slate-100 font-extrabold border border-white/15 shadow-sm"
-                                    onClick={() => setActiveReqId(req.requisition_id)}
+                                    className="text-amber-400 hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/20"
+                                    onClick={() => setActionTargetReq(req)}
                                   >
-                                    View Details
+                                    Take Action
                                   </Button>
+                                )}
+                                {req.requisition_status === 'Approved' && !req.payment_destination && ['zo', 'admin'].includes(user?.role) && (
+                                  <Button
+                                    variant="glass"
+                                    size="xs"
+                                    className="text-indigo-400 hover:text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 border-indigo-500/20"
+                                    onClick={() => setRouteTargetReq(req)}
+                                  >
+                                    Choose Payment Route
+                                  </Button>
+                                )}
+                                {canCancel && (
+                                  <Button
+                                    variant="danger"
+                                    size="xs"
+                                    onClick={() => setCancelTarget({ id: req.requisition_id, no: req.requisition_no })}
+                                  >
+                                    Cancel
+                                  </Button>
+                                )}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                )}
 
-                                  {/* Take Action Button (ZO/HO/Admin for Pending/Hold rows) */}
-                                  {(isPending || isHold) && ['zo', 'ho', 'admin'].includes(user?.role) && (
-                                    <Button
-                                      variant="glass"
-                                      size="xs"
-                                      className="text-slate-950 font-black bg-amber-500 hover:bg-amber-400 border border-amber-400 shadow-md shadow-amber-500/20"
-                                      onClick={() => setActionTargetReq(req)}
-                                    >
-                                      Take Action
-                                    </Button>
-                                  )}
+                {/* Aggregated ledger summary metrics for this WO */}
+                <div className="p-4 border-t border-white/5 bg-amber-950/5 border-l border-r border-b rounded-b-3xl">
+                  <span className="text-[9px] uppercase font-black tracking-widest text-amber-400 font-mono">Ledger Aggregated Summary Metrics</span>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-2 text-center">
+                    <div className="p-3 rounded-2xl bg-black/40 border border-white/5">
+                      <p className="text-[8px] font-bold uppercase tracking-widest text-slate-500">Total Requested</p>
+                      <p className="text-xs font-mono font-extrabold text-slate-100 mt-2">
+                        {formatCurrency(
+                          requisitions
+                            .filter(r => r.work_order_no === activeWO.work_order_no && r.requisition_status !== 'Cancelled')
+                            .reduce((sum, r) => sum + Number(r.requisition_amount), 0)
+                        )}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-black/40 border border-white/5">
+                      <p className="text-[8px] font-bold uppercase tracking-widest text-slate-500">Pending Approval</p>
+                      <p className="text-xs font-mono font-extrabold text-amber-500 mt-2">
+                        {formatCurrency(
+                          requisitions
+                            .filter(r => r.work_order_no === activeWO.work_order_no && r.requisition_status === 'Pending')
+                            .reduce((sum, r) => sum + Number(r.requisition_amount), 0)
+                        )}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-black/40 border border-white/5">
+                      <p className="text-[8px] font-bold uppercase tracking-widest text-slate-500">Approved Value</p>
+                      <p className="text-xs font-mono font-extrabold text-emerald-400 mt-2">
+                        {formatCurrency(
+                          requisitions
+                            .filter(r => r.work_order_no === activeWO.work_order_no && r.requisition_status === 'Approved')
+                            .reduce((sum, r) => sum + Number(r.approved_amount ?? r.requisition_amount), 0)
+                        )}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-black/40 border border-white/5">
+                      <p className="text-[8px] font-bold uppercase tracking-widest text-slate-500">Hold / Cancelled</p>
+                      <p className="text-xs font-mono font-extrabold text-red-400 mt-2">
+                        {formatCurrency(
+                          requisitions
+                            .filter(r => r.work_order_no === activeWO.work_order_no && (['Hold', 'Cancelled', 'Rejected'].includes(r.requisition_status) || r.payment_status === 'REJECTED'))
+                            .reduce((sum, r) => sum + Number(r.requisition_amount), 0)
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-6 animate-fadeIn">
+              {/* Search Bar, Tabs & Refresh */}
+              <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4 mb-5">
+                <div className="flex flex-wrap items-center gap-1 glass-panel p-1 rounded-xl border border-white/5">
+                  <button
+                    onClick={() => setCurrentTab('pending')}
+                    className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all duration-200 ${currentTab === 'pending'
+                        ? 'bg-white/10 text-slate-100 border border-white/10'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                  >
+                    Pending ({requisitions.filter(r => r.requisition_status === 'Pending').length})
+                  </button>
+                  <button
+                    onClick={() => setCurrentTab('approved')}
+                    className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all duration-200 ${currentTab === 'approved'
+                        ? 'bg-white/10 text-slate-100 border border-white/10'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                  >
+                    Approved ({approvedCount})
+                  </button>
+                  <button
+                    onClick={() => setCurrentTab('hold')}
+                    className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all duration-200 ${currentTab === 'hold'
+                        ? 'bg-white/10 text-slate-100 border border-white/10'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                  >
+                    Hold / Rejected ({holdOrCancelCount})
+                  </button>
+                  <button
+                    onClick={() => setCurrentTab('all')}
+                    className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all duration-200 ${currentTab === 'all'
+                        ? 'bg-white/10 text-slate-100 border border-white/10'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                  >
+                    All ({requisitions.length})
+                  </button>
+                  <button
+                    onClick={() => setCurrentTab('directory')}
+                    className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all duration-200 ${currentTab === 'directory'
+                        ? 'bg-white/10 text-slate-100 border border-white/10'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                  >
+                    Projects Directory ({
+                      projects.filter(p =>
+                        estimates.some(e => e.work_order_no === p.work_order_no && e.estimate_status === 'Final Approved')
+                      ).length
+                    })
+                  </button>
+                </div>
 
-                                  {/* Choose Payment Route Button (ZO/Admin for Approved-but-unrouted rows) */}
-                                  {req.requisition_status === 'Approved' && !req.payment_destination && ['zo', 'admin'].includes(user?.role) && (
-                                    <Button
-                                      variant="glass"
-                                      size="xs"
-                                      className="text-slate-950 font-black bg-indigo-400 hover:bg-indigo-300 border border-indigo-300 shadow-md shadow-indigo-500/20"
-                                      onClick={() => setRouteTargetReq(req)}
-                                    >
-                                      Choose Payment Route
-                                    </Button>
-                                  )}
+                {currentTab !== 'directory' && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Input
+                      type="text"
+                      placeholder="Search requisitions…"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      size="sm"
+                      iconLeft={
+                        <svg className="w-4 h-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                        </svg>
+                      }
+                      containerClassName="w-48 sm:w-60"
+                    />
 
-                                  {/* Cancel Button */}
-                                  {canCancel && (
-                                    <Button
-                                      variant="danger"
-                                      size="xs"
-                                      className="bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/30 font-bold"
-                                      onClick={() => setCancelTarget({ id: req.requisition_id, no: req.requisition_no })}
-                                    >
-                                      Cancel
-                                    </Button>
-                                  )}
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
-                      </TableBody>
-                    </Table>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-slate-500 font-bold uppercase">Show:</span>
+                      <select
+                        value={pageSize}
+                        onChange={handlePageSizeChange}
+                        className="px-2.5 py-1.5 rounded-xl text-xs bg-slate-950/80 border border-white/10 text-slate-300 focus:outline-none focus:border-amber-500/50 font-bold cursor-pointer"
+                      >
+                        <option value={5}>5 / pg</option>
+                        <option value={10}>10 / pg</option>
+                        <option value={20}>20 / pg</option>
+                        <option value={50}>50 / pg</option>
+                      </select>
+                    </div>
 
-                    {/* Pagination Controls Footer */}
-                    <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={setCurrentPage} maxVisible={5} />
-                  </>
+                    {user?.role?.toLowerCase() !== 'je' && (
+                      <Button
+                        onClick={() => setShowExportModal(true)}
+                        title="Export Expenditure Sheet"
+                        variant="glass"
+                        size="sm"
+                        className="border-white/10 hover:border-amber-500/30 text-slate-300 hover:text-amber-400"
+                      >
+                        <svg className="w-3.5 h-3.5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                        Export Expenditure Sheet
+                      </Button>
+                    )}
+
+                    <Button
+                      variant="glass"
+                      size="sm"
+                      onClick={() => queryClient.invalidateQueries({ queryKey: ['requisitions'] })}
+                      title="Refresh"
+                      icon={
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                      }
+                    />
+                  </div>
                 )}
               </div>
-            )}
-          </div>
-        )}
-      </main>
+
+              {currentTab === 'directory' ? (
+                <div className="space-y-6 animate-fadeIn">
+                  {/* Search filters */}
+                  <div className="glass-panel p-5 rounded-3xl border border-white/5 flex flex-col gap-4 text-left">
+                    <span className="text-[10px] uppercase font-bold tracking-widest text-slate-400">Filter Projects Directory</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                      <Input
+                        type="text"
+                        value={dirSearchWO}
+                        onChange={(e) => setDirSearchWO(e.target.value)}
+                        placeholder="Search Estimate or WO..."
+                        size="sm"
+                        label="Estimate / Work Order No"
+                      />
+                      <Input
+                        type="text"
+                        value={dirSearchDept}
+                        onChange={(e) => setDirSearchDept(e.target.value)}
+                        placeholder="Filter by Department..."
+                        size="sm"
+                        label="Department"
+                      />
+                      <Input
+                        type="text"
+                        value={dirSearchZone}
+                        onChange={(e) => setDirSearchZone(e.target.value)}
+                        placeholder="Filter by Zone/Area..."
+                        size="sm"
+                        label="Zone / Area"
+                      />
+                      <Select
+                        value={dirFilterStatus}
+                        onChange={(e) => setDirFilterStatus(e.target.value)}
+                        size="sm"
+                        label="Project Status"
+                      >
+                        <option value="">All Statuses</option>
+                        <option value="Running">Running</option>
+                        <option value="Closed">Closed</option>
+                        <option value="Complete Under Maintenance">Complete Under Maintenance</option>
+                      </Select>
+                    </div>
+                  </div>
+
+                  {/* Grid layout list */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {filteredProjects.length === 0 ? (
+                      <div className="col-span-full p-10 text-center text-slate-500 font-medium italic glass-panel rounded-3xl">
+                        No projects matched directory filters.
+                      </div>
+                    ) : (
+                      filteredProjects.map((proj) => (
+                        <div
+                          key={proj.work_order_no}
+                          onClick={() => setActiveWO(proj)}
+                          className="glass-panel glass-card-hover p-6 rounded-3xl border border-white/5 cursor-pointer relative overflow-hidden flex flex-col justify-between min-h-[200px] text-left font-sans text-slate-100"
+                        >
+                          <div>
+                            <div className="flex justify-between items-start mb-3">
+                              <span className="text-[9px] font-bold uppercase tracking-widest text-amber-500 font-mono truncate max-w-[200px]" title={proj.department}>
+                                {proj.department}
+                              </span>
+                              <Badge variant={proj.status === 'Running' ? 'emerald' : proj.status === 'Closed' ? 'red' : 'amber'} showDot={false}>
+                                {proj.status}
+                              </Badge>
+                            </div>
+
+                            <h3 className="text-sm font-extrabold text-slate-200 font-mono" title={proj.approvedEst?.estimate_no}>
+                              {proj.approvedEst?.estimate_no || 'No Approved Estimate'}
+                            </h3>
+                            <p className="text-[10px] text-slate-400 font-mono mt-1">
+                              WO: {proj.work_order_no}
+                            </p>
+                            <p className="text-xs text-slate-400 mt-2 truncate-2-lines min-h-[32px]">
+                              {proj.site_details}
+                            </p>
+                          </div>
+
+                          <div className="border-t border-white/5 pt-4 mt-4 flex items-center justify-between">
+                            <div className="flex flex-col">
+                              <span className="text-[8px] uppercase tracking-widest text-slate-500">Geography</span>
+                              <span className="text-xs text-slate-300 font-semibold mt-0.5">{proj.state} / {proj.district}</span>
+                            </div>
+                            <span className="text-[10px] font-bold text-amber-500 uppercase tracking-widest group-hover:translate-x-1 transition duration-200">
+                              Open Requisitions &rarr;
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : (
+                /* Requisitions List Table */
+                <div className="glass-panel rounded-3xl overflow-hidden shadow-2xl border border-white/10 bg-[#0d131f]/90 backdrop-blur-xl min-h-[400px] flex flex-col">
+                  {loading ? (
+                    <SkeletonTable rows={6} cols={7} />
+                  ) : filteredRequisitions.length === 0 ? (
+                    <div className="text-center flex-1 flex items-center justify-center p-24 text-slate-400 text-xs uppercase font-extrabold tracking-widest">
+                      No requisitions matching parameters.
+                    </div>
+                  ) : (
+                    <>
+                      <Table>
+                        <TableHeader className="bg-slate-900/90 border-b border-white/10">
+                          <TableRow hover={false} className="border-b border-white/10 bg-slate-900/90">
+                            {['Requisition No.', 'Work Order', 'Material Head', 'Amount', 'Status', 'Payment Office', 'Submitted Date', 'Actions'].map((h) => (
+                              <TableCell key={h} isHeader={true} className="text-slate-300 font-black uppercase tracking-widest text-[10px] py-4 bg-slate-900/90">
+                                {h}
+                              </TableCell>
+                            ))}
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody className="divide-y divide-white/5">
+                          {paginatedRequisitions.map((req) => {
+                            const isPending = req.requisition_status === 'Pending';
+                            const isHold = req.requisition_status === 'Hold';
+                            const financialState = getRequisitionFinancialState(req);
+                            const isOwner = req.requester_user_id === user?.mobile_number;
+                            const isAdmin = user?.role === 'admin';
+                            const canCancel = isPending && (isOwner || isAdmin);
+                            return (
+                              <TableRow key={req.requisition_id} className="hover:bg-white/[0.04] transition-colors border-b border-white/5">
+                                <TableCell className="font-mono font-bold text-slate-100 text-xs">
+                                  {req.requisition_no}
+                                </TableCell>
+                                <TableCell className="font-mono text-slate-300 font-semibold hover:text-amber-400 cursor-pointer transition-colors text-xs">
+                                  {req.work_order_no}
+                                </TableCell>
+                                <TableCell className="text-slate-200 font-bold text-xs">
+                                  {req.material_main_head}
+                                </TableCell>
+                                <TableCell className="font-mono font-black text-amber-400 text-sm tracking-tight">
+                                  {req.requisition_status === 'Approved'
+                                    ? formatCurrency(req.approved_amount ?? req.requisition_amount)
+                                    : formatCurrency(req.requisition_amount)
+                                  }
+                                </TableCell>
+                                <TableCell>
+                                  <StatusBadge status={financialState.status} />
+                                </TableCell>
+                                <TableCell className="text-xs text-slate-300">{formatPaymentOffice(req.payment_destination)}</TableCell>
+                                <TableCell className="text-xs text-slate-300 font-medium">
+                                  {formatDate(req.created_at)}
+                                </TableCell>
+                                <TableCell>
+                                  <div className="flex items-center gap-2 opacity-90 group-hover:opacity-100 transition-opacity duration-200">
+                                    {/* View details */}
+                                    <Button
+                                      variant="glass"
+                                      size="xs"
+                                      className="bg-white/10 hover:bg-white/20 text-slate-100 font-extrabold border border-white/15 shadow-sm"
+                                      onClick={() => setActiveReqId(req.requisition_id)}
+                                    >
+                                      View Details
+                                    </Button>
+
+                                    {/* Take Action Button (ZO/HO/Admin for Pending/Hold rows) */}
+                                    {(isPending || isHold) && ['zo', 'ho', 'admin'].includes(user?.role) && (
+                                      <Button
+                                        variant="glass"
+                                        size="xs"
+                                        className="text-slate-950 font-black bg-amber-500 hover:bg-amber-400 border border-amber-400 shadow-md shadow-amber-500/20"
+                                        onClick={() => setActionTargetReq(req)}
+                                      >
+                                        Take Action
+                                      </Button>
+                                    )}
+
+                                    {/* Choose Payment Route Button (ZO/Admin for Approved-but-unrouted rows) */}
+                                    {req.requisition_status === 'Approved' && !req.payment_destination && ['zo', 'admin'].includes(user?.role) && (
+                                      <Button
+                                        variant="glass"
+                                        size="xs"
+                                        className="text-slate-950 font-black bg-indigo-400 hover:bg-indigo-300 border border-indigo-300 shadow-md shadow-indigo-500/20"
+                                        onClick={() => setRouteTargetReq(req)}
+                                      >
+                                        Choose Payment Route
+                                      </Button>
+                                    )}
+
+                                    {/* Cancel Button */}
+                                    {canCancel && (
+                                      <Button
+                                        variant="danger"
+                                        size="xs"
+                                        className="bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/30 font-bold"
+                                        onClick={() => setCancelTarget({ id: req.requisition_id, no: req.requisition_no })}
+                                      >
+                                        Cancel
+                                      </Button>
+                                    )}
+                                  </div>
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+
+                      {/* Pagination Controls Footer */}
+                      <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={setCurrentPage} maxVisible={5} />
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
       </div>
 
       {/* Creation Modal */}
