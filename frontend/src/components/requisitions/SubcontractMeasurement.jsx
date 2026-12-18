@@ -28,9 +28,9 @@ export default function SubcontractMeasurement({ measurement, submitted = false,
   const scopeRows = [];
   const submissionRows = [];
   if (hasPeriod) {
-    periodRows.push(['Logged in selected period', qty(measurement.period_logged_qty)]);
+    periodRows.push(['Logged in selected period', qty(measurement.period_logged_qty), true]);
     const periodValue = measurement.period_logged_value;
-    periodRows.push(['Value in selected period', periodValue == null ? 'Unavailable' : moneyFormat.format(periodValue)]);
+    periodRows.push(['Value in selected period', periodValue == null ? 'Unavailable' : moneyFormat.format(periodValue), true]);
   }
   if (measurement.effective_unit_rate != null) {
     const rate = moneyFormat.format(measurement.effective_unit_rate);
@@ -68,10 +68,10 @@ export default function SubcontractMeasurement({ measurement, submitted = false,
         <dl key={rows[0][0]} className={submitted
           ? `space-y-2.5 text-xs leading-relaxed ${index > 0 ? 'border-t border-emerald-500/15 pt-3' : ''}`
           : 'space-y-1.5 text-[11px]'}>
-          {rows.map(([label, value]) => (
+          {rows.map(([label, value, highlight]) => (
             <div key={label} className={`grid grid-cols-2 items-baseline ${submitted ? 'gap-x-4' : 'gap-x-3'}`}>
-              <dt className="text-slate-400">{label}</dt>
-              <dd className="text-right font-semibold tabular-nums text-slate-100">{value}</dd>
+              <dt className={highlight ? "text-red-700 dark:text-red-400" : "text-slate-400"}>{label}</dt>
+              <dd className={`text-right font-semibold tabular-nums ${highlight ? 'text-red-700 dark:text-red-400' : 'text-slate-100'}`}>{value}</dd>
             </div>
           ))}
         </dl>

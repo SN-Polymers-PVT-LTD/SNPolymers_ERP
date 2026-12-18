@@ -1542,13 +1542,35 @@ async function getSubcontractorLedgerEntries(req, res) {
         rawEntries = rawEntries.filter(e => allowed.includes(e.work_order_no));
       }
 
+      const requisitionIds = [...new Set(rawEntries
+        .filter((entry) => entry.reference_type === 'REQUISITION' && entry.requisition_no)
+        .map((entry) => entry.reference_id))];
+      const measurementsByRequisition = new Map();
+      for (let offset = 0; offset < requisitionIds.length; offset += 100) {
+        const { data, error: measurementError } = await supabase.from('requisitions')
+          .select('requisition_id, subcontract_measurement, subcontract_requisition_work_lines(subcontract_work_id, measurement)')
+          .in('requisition_id', requisitionIds.slice(offset, offset + 100));
+        if (measurementError) throw measurementError;
+        for (const requisition of data || []) measurementsByRequisition.set(requisition.requisition_id, requisition);
+      }
+
       const userMap = await resolveDisplayNames(rawEntries.map(e => e.created_by));
 
-      const enriched = rawEntries.map(e => ({
-        ...e,
-        created_by_name: userMap[e.created_by] || e.created_by,
-        reference_doc_no: e.requisition_no || (e.reference_type ? `${e.reference_type}: ${e.reference_id?.slice(0, 8)}` : null)
-      }));
+      const enriched = rawEntries.map((entry) => {
+        const requisition = entry.reference_type === 'REQUISITION'
+          ? measurementsByRequisition.get(entry.reference_id) : undefined;
+        const lines = requisition?.subcontract_requisition_work_lines;
+        const measurement = lines?.length
+          ? lines.find((line) => line.subcontract_work_id === entry.subcontract_work_id)?.measurement
+          : requisition?.subcontract_measurement;
+        return {
+          ...entry,
+          claimed_work_qty: measurement?.claimed_work_qty ?? null,
+          claimed_work_unit: measurement?.unit ?? null,
+          created_by_name: userMap[entry.created_by] || entry.created_by,
+          reference_doc_no: entry.requisition_no || (entry.reference_type ? `${entry.reference_type}: ${entry.reference_id?.slice(0, 8)}` : null)
+        };
+      });
 
       return res.status(200).json({ success: true, entries: enriched });
     }

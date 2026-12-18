@@ -334,6 +334,24 @@ function formatSubcontractorExportSubHead(r = {}) {
   return r.material_sub_head || '';
 }
 
+function formatClaimedQuantity(quantity, unit) {
+  if (quantity == null || quantity === '') return '';
+  return [quantity, unit].filter((part) => part != null && part !== '').join(' ');
+}
+
+function formatRequisitionClaims(requisition) {
+  if (!requisition.work_lines?.length) {
+    const measurement = requisition.subcontract_measurement;
+    return formatClaimedQuantity(measurement?.claimed_work_qty, measurement?.unit);
+  }
+  return requisition.work_lines.flatMap((line) => {
+    const quantity = formatClaimedQuantity(line.measurement?.claimed_work_qty, line.measurement?.unit);
+    const work = line.subcontract_work_master;
+    const label = [work?.sub_head, work?.material_details].filter(Boolean).join(' — ') || line.subcontract_work_id;
+    return quantity ? [`${label}: ${quantity}`] : [];
+  }).join(', ');
+}
+
 export async function exportSubcontractorRequisitionsToExcel(requisitions, metadata = {}) {
   if (!requisitions || requisitions.length === 0) {
     alert('No requisitions to export.');
@@ -373,7 +391,8 @@ export async function exportSubcontractorRequisitionsToExcel(requisitions, metad
     "Approved By",
     "Creation Date",
     "Approved On",
-    "Paid On"
+    "Paid On",
+    "Claimed Quantity"
   ];
 
   const dataRows = requisitions.map((r, index) => {
@@ -398,7 +417,8 @@ export async function exportSubcontractorRequisitionsToExcel(requisitions, metad
       r.approved_name || r.approved_user_id || '',
       r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : '',
       r.zo_actioned_at ? new Date(r.zo_actioned_at).toLocaleDateString('en-IN') : '',
-      r.payment_date ? new Date(r.payment_date).toLocaleDateString('en-IN') : ''
+      r.payment_date ? new Date(r.payment_date).toLocaleDateString('en-IN') : '',
+      formatRequisitionClaims(r)
     ];
   });
 
@@ -531,7 +551,8 @@ export const fullLedgerRequisitionHeaders = [
   "Requested By",
   "Creation Date",
   "Approved On",
-  "Paid On"
+  "Paid On",
+    "Claimed Quantity"
 ];
 
 export function buildFullLedgerRequisitionRow(r = {}, index = 0) {
@@ -552,7 +573,8 @@ export function buildFullLedgerRequisitionRow(r = {}, index = 0) {
     r.requester_name || r.requester_user_id || '',
     r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : '',
     r.zo_actioned_at ? new Date(r.zo_actioned_at).toLocaleDateString('en-IN') : '',
-    r.payment_date ? new Date(r.payment_date).toLocaleDateString('en-IN') : ''
+    r.payment_date ? new Date(r.payment_date).toLocaleDateString('en-IN') : '',
+      formatRequisitionClaims(r)
   ];
 }
 
@@ -606,7 +628,10 @@ export async function exportSubcontractorLedgerStatementToExcel({
     "Description / Remarks",
     "Paid Amount (INR)",
     "Cumulative Paid (INR)",
-    "Actioned By"
+    "Actioned By",
+    "Work Order No.",
+    "Work Item",
+    "Claimed Quantity"
   ];
 
   // In standard statements, show transactions chronologically (oldest to newest)
@@ -634,7 +659,10 @@ export async function exportSubcontractorLedgerStatementToExcel({
       e.remarks || e.item_description || '—',
       paid,
       runningCumulative,
-      e.created_by_name || e.created_by || '—'
+      e.created_by_name || e.created_by || '—',
+      e.work_order_no || '',
+      [e.sub_head || e.material_sub_head, e.material_details].filter(Boolean).join(' — '),
+      formatClaimedQuantity(e.claimed_work_qty, e.claimed_work_unit)
     ];
   });
 
@@ -658,7 +686,8 @@ export async function exportSubcontractorLedgerStatementToExcel({
     { wch: 35 }, // Remarks
     { wch: 18 }, // Paid Amount
     { wch: 22 }, // Cumulative Paid
-    { wch: 18 }  // Actioned By
+    { wch: 18 }, // Actioned By
+    { wch: 18 }, { wch: 35 }, { wch: 22 }
   ];
 
   XLSX.utils.book_append_sheet(workbook, ledgerWorksheet, "Ledger Statement");
@@ -764,7 +793,9 @@ export async function exportAllSubcontractorLedgersToExcel(entries = [], balance
     "Description / Remarks",
     "Paid Amount (INR)",
     "Cumulative Paid (INR)",
-    "Actioned By"
+    "Actioned By",
+    "Work Item",
+    "Claimed Quantity"
   ];
 
   const ledgerDataRows = entries.map((e, index) => {
@@ -785,7 +816,9 @@ export async function exportAllSubcontractorLedgersToExcel(entries = [], balance
       e.remarks || e.item_description || '—',
       paid,
       cumPaid,
-      e.created_by_name || e.created_by || '—'
+      e.created_by_name || e.created_by || '—',
+      e.material_details || e.sub_head || '',
+      formatClaimedQuantity(e.claimed_work_qty, e.claimed_work_unit)
     ];
   });
 
@@ -801,7 +834,8 @@ export async function exportAllSubcontractorLedgersToExcel(entries = [], balance
     { wch: 30 }, // Remarks
     { wch: 18 }, // Paid Amount
     { wch: 22 }, // Cumulative Paid
-    { wch: 16 }  // Actioned By
+    { wch: 16 }, // Actioned By
+    { wch: 35 }, { wch: 22 }
   ];
   XLSX.utils.book_append_sheet(workbook, ledgerWorksheet, "Ledger Transactions");
 
@@ -867,7 +901,7 @@ export async function exportAllSubcontractorLedgersToExcel(entries = [], balance
     const reqWorksheet = XLSX.utils.aoa_to_sheet([...reqHeader, reqTableHeaders, ...reqDataRows]);
     reqWorksheet['!cols'] = [
       { wch: 8 }, { wch: 18 }, { wch: 16 }, { wch: 25 }, { wch: 22 }, { wch: 18 }, { wch: 18 }, { wch: 16 },
-      { wch: 18 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 14 }
+      { wch: 18 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 38 }
     ];
     XLSX.utils.book_append_sheet(workbook, reqWorksheet, "Requisitions");
   }
