@@ -35,7 +35,7 @@ import SubcontractMeasurement from '../components/requisitions/SubcontractMeasur
 import { toScaledInt } from '../components/dailyProgress/subcontractor/subcontractQtyMath';
 import { getTodayIstDateString, isValidCalendarDate } from '../components/dailyProgress/subcontractor/subcontractQtyMath';
 import { Button, Input, FormattedCurrencyInput, TextArea, Select, Badge, Modal, Table, TableHeader, TableBody, TableRow, TableCell, SkeletonTable, SkeletonCard, Pagination } from '../components/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 
 // Helper for currency formatting
 const formatCurrency = (val) =>
@@ -301,7 +301,21 @@ const RequisitionDetailModal = ({ reqId, onClose, user, onCancelClick }) => {
               </div>
             ))}
           </div>
-          {requisition.material_main_head === 'Sub Contractor' && (
+          {requisition.work_lines?.length > 0 ? (
+            <div className="space-y-3">
+              {requisition.work_lines.map((line) => (
+                <section key={line.id} className="space-y-2 rounded-xl border border-slate-400/20 p-3">
+                  <h3 className="text-sm font-semibold">{line.subcontract_work_master?.sub_head}</h3>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                    <span>Requested {formatCurrency(line.requested_amount)}</span>
+                    {line.approved_amount != null && <span>Approved {formatCurrency(line.approved_amount)}</span>}
+                    {line.paid_amount != null && <span>Paid {formatCurrency(line.paid_amount)}</span>}
+                  </div>
+                  <SubcontractMeasurement submitted measurement={line.measurement} />
+                </section>
+              ))}
+            </div>
+          ) : requisition.material_main_head === 'Sub Contractor' && (
             <SubcontractMeasurement submitted measurement={requisition.subcontract_measurement} />
           )}
         </div>
@@ -385,6 +399,8 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
   const [capacityMetrics, setCapacityMetrics] = useState(null);
   const [subcontractCapacity, setSubcontractCapacity] = useState(null);
   const [liveProgress, setLiveProgress] = useState(null);
+  const [reviewWorkLines, setReviewWorkLines] = useState([]);
+  const [approvedWorkAmounts, setApprovedWorkAmounts] = useState({});
   const [reviewFiguresUnavailable, setReviewFiguresUnavailable] = useState(false);
   const [loadingMetrics, setLoadingMetrics] = useState(true);
 
@@ -418,6 +434,8 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
       setCapacityMetrics(null);
       setSubcontractCapacity(null);
       setLiveProgress(null);
+      setReviewWorkLines([]);
+      setApprovedWorkAmounts({});
       setReviewFiguresUnavailable(false);
 
       try {
@@ -448,7 +466,9 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
             return;
           }
 
-          const { capacity: c, progress } = review.data;
+          const { capacity: c, progress, work_lines: workLines = [] } = review.data;
+          setReviewWorkLines(workLines);
+          setApprovedWorkAmounts(Object.fromEntries(workLines.map((line) => [line.id, String(line.requested_amount)])));
           if (c) {
             setSubcontractCapacity({
               approvedCapacity: Number(c.approved_capacity || 0),
@@ -493,6 +513,8 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
     };
   }, [requisition]);
 
+  const workApprovalTotal = reviewWorkLines.reduce((cents, line) =>
+    cents + Math.round(Number(approvedWorkAmounts[line.id] || 0) * 100), 0) / 100;
   const parsedApproved = approvedAmount !== '' && approvedAmount != null ? Number(approvedAmount) : null;
   const activeReviewAmount = parsedApproved !== null && !Number.isNaN(parsedApproved)
     ? parsedApproved
@@ -527,13 +549,22 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
     }
 
     if (approveType === 'Approve') {
-      const amt = Number(approvedAmount);
+      const amt = reviewWorkLines.length ? workApprovalTotal : Number(approvedAmount);
       if (isNaN(amt) || amt <= 0) {
         setError('Approved amount must be a positive number greater than zero.');
         return;
       }
       if (amt > requisitionAmount) {
         setError('Approved amount cannot exceed requisition amount.');
+        return;
+      }
+      const excessiveLine = reviewWorkLines.find((line) =>
+        Number(approvedWorkAmounts[line.id] || 0) > Math.min(
+          Number(line.requested_amount), Number(line.capacity?.effective_available_capacity ?? Infinity)
+        ) && Number(approvedWorkAmounts[line.id] || 0) > 0
+      );
+      if (excessiveLine) {
+        setError(`Approval exceeds the requested amount or available capacity for ${excessiveLine.subcontract_work_master?.sub_head || 'this work'}.`);
         return;
       }
       if (isCanonicalSubcontract && subcontractCapacity !== null && amt > subcontractCapacity.effectiveAvailableCapacity) {
@@ -551,7 +582,8 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
       const payload = {
         action: approveType,
         remarks_approved_authority: remarks.trim(),
-        approved_amount: approveType === 'Approve' ? Number(approvedAmount) : null
+        approved_amount: approveType === 'Approve' ? (reviewWorkLines.length ? workApprovalTotal : Number(approvedAmount)) : null,
+        ...(approveType === 'Approve' && reviewWorkLines.length > 0 && { work_amounts: Object.fromEntries(reviewWorkLines.map(({ id }) => [id, approvedWorkAmounts[id] || '0'])) })
       };
       await onSave(requisition.requisition_id, payload);
       onClose();
@@ -745,6 +777,7 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
         {/* Financial constraints & Approved Amount (Approve Only) */}
         {approveType === 'Approve' && (
           <div className="space-y-4">
+            {!reviewWorkLines.length && (
             <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-4 space-y-2">
               <p className="text-[9px] font-bold uppercase tracking-widest text-indigo-400">
                 Approver Financial Constraints
@@ -803,12 +836,33 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
               )}
             </div>
 
+            )}
+
             {reviewExceedsLoggedValue && (
               <div role="status" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
                 Advisory: Paid / Reserved ({formatCurrency(subcontractCapacity.consumedAmount)}) plus this approval amount ({formatCurrency(activeReviewAmount)}) exceeds current indicative logged work value ({formatCurrency(liveLoggedValue)}).
               </div>
             )}
 
+            {reviewWorkLines.length > 0 ? (
+              <div className="space-y-3">
+                {reviewWorkLines.map((line) => (
+                  <div key={line.id} className="rounded-xl border border-slate-400/20 p-3">
+                    <FormattedCurrencyInput
+                      label={`Approve ${line.subcontract_work_master?.sub_head || 'work'} (₹)`}
+                      value={approvedWorkAmounts[line.id] ?? ''}
+                      onValueChange={(value) => setApprovedWorkAmounts((amounts) => ({ ...amounts, [line.id]: value }))}
+                      disabled={submitting}
+                    />
+                    <p className="my-2 text-xs">Requested {formatCurrency(line.requested_amount)}</p>
+                    <p className="my-2 text-xs">Effective available capacity {line.capacity
+                      ? formatCurrency(line.capacity.effective_available_capacity) : 'Unavailable'}</p>
+                    <SubcontractMeasurement submitted measurement={line.measurement} />
+                  </div>
+                ))}
+                <p className="text-sm font-semibold">Total approval {formatCurrency(workApprovalTotal)}</p>
+              </div>
+            ) : (
             <FormattedCurrencyInput
               label="Approved Amount (₹)"
               value={approvedAmount}
@@ -818,8 +872,10 @@ const ActionModal = ({ requisition, onClose, onSave }) => {
               disabled={submitting}
             />
 
+            )}
+
             {/* Live Computed Approved Balance */}
-            {approvedAmount !== '' && (
+            {!reviewWorkLines.length && approvedAmount !== '' && (
               <div className="p-3 bg-indigo-500/5 border border-indigo-500/10 rounded-2xl flex justify-between items-center text-xs">
                 <span className="text-slate-400 font-medium">Approved Balance:</span>
                 <span className="font-mono font-bold text-slate-200">{formatCurrency(liveApprovedBalance)}</span>
@@ -988,6 +1044,9 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
   const [materialDetails, setMaterialDetails] = useState('');
   const [subcontractorId, setSubcontractorId] = useState('');
   const [subcontractWorkId, setSubcontractWorkId] = useState('');
+  const [selectedWorkAmounts, setSelectedWorkAmounts] = useState({});
+  const selectedWorkIds = Object.keys(selectedWorkAmounts);
+  const combinedWork = materialHead === 'Sub Contractor' && selectedWorkIds.length > 1;
   const [measurement, setMeasurement] = useState(emptyMeasurement);
   const todayIst = getTodayIstDateString();
   const { from: periodFrom, to: periodTo, claimed: claimedQty } = measurement;
@@ -1000,26 +1059,29 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
     Boolean(selectedWO && subcontractorId && subcontractWorkId);
   const progressPeriodFrom = validPeriod && periodFrom ? periodFrom : undefined;
   const progressPeriodTo = validPeriod && periodTo ? periodTo : undefined;
-  const progressQuery = useQuery({
-    queryKey: ['subcontract-requisition-progress', selectedWO, subcontractorId, subcontractWorkId, progressPeriodFrom, progressPeriodTo],
+  const progressQueries = useQueries({ queries: hasSubcontractScope && validPeriod ? selectedWorkIds.map((workId) => ({
+    queryKey: ['subcontract-requisition-progress', selectedWO, subcontractorId, workId, progressPeriodFrom, progressPeriodTo],
     queryFn: async ({ signal }) => (await getSubcontractRequisitionProgress({
       work_order_no: selectedWO,
       subcontractor_id: subcontractorId,
-      subcontract_work_id: subcontractWorkId,
+      subcontract_work_id: workId,
       work_period_from: progressPeriodFrom,
       work_period_to: progressPeriodTo
     }, signal)).data.progress,
-    enabled: hasSubcontractScope && validPeriod,
     staleTime: 0,
     refetchOnWindowFocus: true
-  });
+  })) : [] });
+  const progressQuery = combinedWork ? undefined : progressQueries[0];
   const claimWarningId = useId();
-  const periodLoggedQty = progressQuery.data?.period_logged_qty;
+  const periodLoggedQty = progressQuery?.data?.period_logged_qty;
   const loggedUnits = toScaledInt(periodLoggedQty);
   const claimedUnits = /^\d{1,14}(\.\d{1,4})?$/.test(claimedQty.trim()) ? toScaledInt(claimedQty) : null;
-  const claimExceedsLogged = hasPeriod && validPeriod && progressQuery.isSuccess && !progressQuery.isFetching &&
+  const claimExceedsLogged = hasPeriod && validPeriod && progressQuery?.isSuccess && !progressQuery.isFetching &&
     claimedUnits != null && loggedUnits != null && claimedUnits > loggedUnits;
-  const [reqAmount, setReqAmount] = useState('');
+  const [singleAmount, setReqAmount] = useState('');
+  const reqAmount = combinedWork
+    ? (selectedWorkIds.reduce((cents, id) => cents + Math.round(Number(selectedWorkAmounts[id] || 0) * 100), 0) / 100).toFixed(2)
+    : selectedWorkIds.length === 1 ? selectedWorkAmounts[selectedWorkIds[0]] : singleAmount;
   const [gstBill, setGstBill] = useState('No');
   const [bankDetails, setBankDetails] = useState('');
   const [beneficiaryName, setBeneficiaryName] = useState('');
@@ -1155,6 +1217,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
   useEffect(() => {
     setSubcontractorId('');
     setSubcontractWorkId('');
+    setSelectedWorkAmounts({});
     setMeasurement(emptyMeasurement);
     setMaterialSubHead('');
     setMaterialDetails('');
@@ -1582,7 +1645,11 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
         setError('Claimed quantity must be nonnegative with up to four decimal places.');
         return;
       }
-      if (subcontractorCapacityMetrics && Number(reqAmount) > subcontractorCapacityMetrics.effectiveAvailableCapacity) {
+      if (combinedWork && selectedWorkIds.some((id) => Number(selectedWorkAmounts[id]) <= 0)) {
+        setError('Enter a positive amount for each selected work.');
+        return;
+      }
+      if (!combinedWork && subcontractorCapacityMetrics && Number(reqAmount) > subcontractorCapacityMetrics.effectiveAvailableCapacity) {
         setError(`Requisition Amount exceeds the effective subcontract finance capacity (₹${subcontractorCapacityMetrics.effectiveAvailableCapacity.toLocaleString('en-IN')}).`);
         return;
       }
@@ -1638,7 +1705,10 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
         material_sub_head: materialHead === 'Sub Contractor' ? materialSubHead.trim() : undefined,
         material_details: materialHead === 'Sub Contractor' ? materialDetails.trim() : undefined,
         subcontractor_id: materialHead === 'Sub Contractor' ? subcontractorId : undefined,
-        subcontract_work_id: materialHead === 'Sub Contractor' ? subcontractWorkId : undefined,
+        subcontract_work_id: materialHead === 'Sub Contractor' && !combinedWork ? subcontractWorkId : undefined,
+        ...(combinedWork && { work_lines: selectedWorkIds.map((id) => ({
+          subcontract_work_id: id, requested_amount: selectedWorkAmounts[id]
+        })) }),
         ...(materialHead === 'Sub Contractor' && {
           work_period_from: periodFrom || undefined,
           work_period_to: periodTo || undefined,
@@ -1890,6 +1960,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
               setMaterialDetails('');
               setSubcontractorId('');
               setSubcontractWorkId('');
+              setSelectedWorkAmounts({});
               setMeasurement(emptyMeasurement);
             }}
             required
@@ -1916,6 +1987,7 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                   const newSubId = e.target.value;
                   setSubcontractorId(newSubId);
                   setSubcontractWorkId('');
+              setSelectedWorkAmounts({});
                   setMeasurement(emptyMeasurement);
                   setMaterialSubHead('');
                   setMaterialDetails('');
@@ -1937,40 +2009,38 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                 ))}
               </Select>
 
-              <Select
-                label="Subcontract Work"
-                value={subcontractWorkId}
-                onChange={(e) => {
-                  const workId = e.target.value;
-                  setSubcontractWorkId(workId);
-                  setMeasurement(emptyMeasurement);
-                  const work = availableSubcontractWorks.find((w) => w.id === workId);
-                  if (work) {
-                    setMaterialSubHead(work.sub_head);
-                    setMaterialDetails(work.material_details);
-                  } else {
-                    setMaterialSubHead('');
-                    setMaterialDetails('');
-                  }
-                }}
-                required
-                disabled={submitting || !subcontractorId || loadingSubcontractors || availableSubcontractWorks.length === 0}
-              >
-                <option value="">
-                  {!subcontractorId
-                    ? '-- Select Subcontractor First --'
-                    : loadingSubcontractors
-                    ? '-- Loading Subcontract Works... --'
-                    : availableSubcontractWorks.length === 0
-                    ? '-- No Approved Subcontract Works for this Contractor --'
-                    : '-- Select Subcontract Work --'}
-                </option>
+              <fieldset className="space-y-2" disabled={submitting || !subcontractorId || loadingSubcontractors}>
+                <legend className="text-xs font-semibold">Subcontract Work</legend>
                 {availableSubcontractWorks.map((work) => (
-                  <option key={work.id} value={work.id}>
-                    {work.sub_head} · {work.material_details} {work.unit ? `(${work.unit})` : ''} {work.approved_scope > 0 ? `(Approved: ₹${work.approved_scope.toLocaleString('en-IN')})` : ''}
-                  </option>
+                  <div key={work.id} className="rounded-xl border border-slate-400/20 p-3">
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={Object.hasOwn(selectedWorkAmounts, work.id)}
+                        onChange={(event) => {
+                          const next = { ...selectedWorkAmounts };
+                          if (event.target.checked) next[work.id] = selectedWorkIds.length ? '' : singleAmount;
+                          else delete next[work.id];
+                          setSelectedWorkAmounts(next);
+                          const first = availableSubcontractWorks.find(({ id }) => Object.hasOwn(next, id));
+                          setSubcontractWorkId(first?.id || '');
+                          setMaterialSubHead(first?.sub_head || '');
+                          setMaterialDetails(first?.material_details || '');
+                          setMeasurement((current) => ({ ...current, claimed: '' }));
+                        }} />
+                      {work.sub_head} · {work.material_details} {work.unit && `(${work.unit})`}
+                    </label>
+                    {combinedWork && Object.hasOwn(selectedWorkAmounts, work.id) && (
+                      <FormattedCurrencyInput label={`Requested amount for ${work.sub_head} (₹)`}
+                        value={selectedWorkAmounts[work.id]}
+                        onValueChange={(value) => setSelectedWorkAmounts((amounts) => ({ ...amounts, [work.id]: value }))}
+                      />
+                    )}
+                  </div>
                 ))}
-              </Select>
+                {availableSubcontractWorks.length === 0 && (
+                  <p className="text-xs text-slate-400">{loadingSubcontractors ? 'Loading approved works…' :
+                    subcontractorId ? 'No approved work for this subcontractor.' : 'Select a subcontractor first.'}</p>
+                )}
+              </fieldset>
             </>
           )}
 
@@ -2029,10 +2099,13 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
           <FormattedCurrencyInput
             label="Requisition Amount (₹)"
             value={reqAmount}
-            onValueChange={(val) => setReqAmount(val)}
+            onValueChange={(val) => {
+              setReqAmount(val);
+              if (selectedWorkIds.length === 1) setSelectedWorkAmounts({ [selectedWorkIds[0]]: val });
+            }}
             placeholder="0.00"
             required
-            disabled={submitting}
+            disabled={submitting || combinedWork}
           />
 
           {/* Main Head Capacity Display */}
@@ -2076,9 +2149,9 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                   onChange={(e) => setMeasurement({ ...measurement, from: e.target.value })} />
                 <Input label="Work period to" size="sm" type="date" value={periodTo} max={todayIst} disabled={submitting}
                   onChange={(e) => setMeasurement({ ...measurement, to: e.target.value })} />
-                <Input label="Claimed quantity" size="sm" type="text" inputMode="decimal" value={claimedQty} disabled={submitting}
+                {!combinedWork && <Input label="Claimed quantity" size="sm" type="text" inputMode="decimal" value={claimedQty} disabled={submitting}
                   aria-describedby={claimExceedsLogged ? claimWarningId : undefined}
-                  onChange={(e) => setMeasurement({ ...measurement, claimed: e.target.value })} />
+                  onChange={(e) => setMeasurement({ ...measurement, claimed: e.target.value })} />}
               </div>
               {claimExceedsLogged && (
                 <p id={claimWarningId} role="status" className="text-xs text-amber-700 dark:text-amber-300">
@@ -2087,16 +2160,25 @@ const RequisitionFormModal = ({ projects, estimates, onClose, onSave, requisitio
                 </p>
               )}
               {!validPeriod && <p role="alert" className="text-xs text-red-400">Provide both work dates in order, through today in IST.</p>}
-              {progressQuery.isFetching && <p role="status" className="text-xs text-slate-400">Loading logged work…</p>}
-              {progressQuery.isError && <p role="status" className="text-xs text-amber-400">Logged work is temporarily unavailable.</p>}
-              {validPeriod && !progressQuery.isFetching && !progressQuery.isError && (
-                <SubcontractMeasurement measurement={progressQuery.data} />
-              )}
+              {progressQueries.map((query, index) => {
+                const workId = selectedWorkIds[index];
+                const work = availableSubcontractWorks.find(({ id }) => id === workId);
+                const title = combinedWork && work ? `${work.sub_head} · ${work.material_details}` : undefined;
+                return (
+                  <div key={workId}>
+                    {query.isFetching ? (
+                      <p role="status" className="text-xs text-slate-400">{title ? `Loading logged work for ${title}…` : 'Loading logged work…'}</p>
+                    ) : query.isError ? (
+                      <p role="status" className="text-xs text-amber-400">{title ? `Logged work is unavailable for ${title}.` : 'Logged work is temporarily unavailable.'}</p>
+                    ) : <SubcontractMeasurement measurement={query.data} heading={title} />}
+                  </div>
+                );
+              })}
             </section>
           )}
 
           {/* Subcontractor Ledger Balance Display */}
-          {materialHead === 'Sub Contractor' && subcontractorId && subcontractWorkId && (
+          {materialHead === 'Sub Contractor' && subcontractorId && subcontractWorkId && !combinedWork && (
             <div className={`rounded-2xl border ${isLifecycleBlocked ? 'border-amber-500/30 bg-amber-950/20' : 'border-indigo-500/20 bg-indigo-500/5'} p-4 space-y-2`}>
               <div className="flex items-center justify-between">
                 <p className={`text-[9px] font-bold uppercase tracking-widest ${isLifecycleBlocked ? 'text-amber-400' : 'text-indigo-400'}`}>

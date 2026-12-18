@@ -47,6 +47,7 @@ async function createRequisition(req, res) {
     material_details,
     subcontractor_id,
     subcontract_work_id,
+    work_lines,
     work_period_from,
     work_period_to,
     claimed_work_qty,
@@ -239,7 +240,7 @@ async function createRequisition(req, res) {
     if (material_main_head.trim() === 'Sub Contractor') {
       const [{ data: subcontractor, error: subcontractorError }, { data: work, error: workError }] = await Promise.all([
         supabase.from('subcontractor_master').select('id, is_active').eq('id', subcontractor_id).maybeSingle(),
-        supabase.from('subcontract_work_master').select('id, sub_head, material_details, is_active').eq('id', subcontract_work_id).maybeSingle()
+        supabase.from('subcontract_work_master').select('id, sub_head, material_details, is_active').eq('id', work_lines ? work_lines.map((line) => line.subcontract_work_id).sort()[0] : subcontract_work_id).maybeSingle()
       ]);
       if (subcontractorError) throw subcontractorError;
       if (workError) throw workError;
@@ -251,8 +252,8 @@ async function createRequisition(req, res) {
         await cleanupUploadedFiles();
         return res.status(422).json({ success: false, message: 'Selected subcontract work does not exist or is inactive.' });
       }
-      material_sub_head = work.sub_head;
-      material_details = work.material_details;
+      material_sub_head = work_lines?.length > 1 ? 'Multiple subcontract works' : work.sub_head;
+      material_details = work_lines?.length > 1 ? `${work_lines.length} subcontract work items` : work.material_details;
     } else {
       const { data: materialExists, error: materialErr } = await supabase
         .from('material_master')
@@ -298,7 +299,7 @@ async function createRequisition(req, res) {
     const hasMeasurement = isSubcontract && (work_period_from != null || claimed_work_qty != null);
     let rpcName = 'create_requisition_secure';
     if (isSubcontract) {
-      rpcName = hasMeasurement ? 'create_subcontract_requisition_with_measurement_secure' : 'create_subcontract_requisition_secure';
+      rpcName = work_lines ? 'create_multi_work_subcontract_requisition' : hasMeasurement ? 'create_subcontract_requisition_with_measurement_secure' : 'create_subcontract_requisition_secure';
     }
     const rpcPayload = {
       p_requester_user_id: req.user.mobile_number,
@@ -335,12 +336,13 @@ async function createRequisition(req, res) {
     };
     if (isSubcontract) {
       rpcPayload.p_subcontractor_id = subcontractor_id;
-      rpcPayload.p_subcontract_work_id = subcontract_work_id;
+      if (work_lines) rpcPayload.p_work_lines = work_lines;
+      else rpcPayload.p_subcontract_work_id = subcontract_work_id;
     }
-    if (hasMeasurement) {
+    if (hasMeasurement || work_lines) {
       rpcPayload.p_work_period_from = work_period_from ?? null;
       rpcPayload.p_work_period_to = work_period_to ?? null;
-      rpcPayload.p_claimed_work_qty = claimed_work_qty ?? null;
+      if (!work_lines) rpcPayload.p_claimed_work_qty = claimed_work_qty ?? null;
     }
     const { data: newReq, error: rpcError } = await supabase.rpc(rpcName, rpcPayload);
 
@@ -681,10 +683,21 @@ async function getRequisitionById(req, res) {
       }
     }
 
+    let workLines = [];
+    if (requisition.material_main_head === 'Sub Contractor' && requisition.subcontractor_id) {
+      const { data, error: workLinesError } = await supabase.from('subcontract_requisition_work_lines')
+        .select('*, subcontract_work_master(sub_head, material_details, unit)')
+        .eq('requisition_id', id)
+        .order('subcontract_work_id');
+      if (workLinesError) throw workLinesError;
+      workLines = data;
+    }
+
     return res.status(200).json({
       success: true,
       requisition: {
         ...requisition,
+        ...(workLines.length && { work_lines: workLines }),
         beneficiary_bank: requisition.beneficiary_bank_id ? {
           id: requisition.beneficiary_bank_id,
           bank_name: requisition.beneficiary_bank_name
@@ -777,12 +790,16 @@ async function actOnRequisition(req, res) {
       }
 
       // Call transactional RPC
-      const { data: approvedReq, error: rpcErr } = await supabase.rpc('approve_requisition_transact', {
-        p_requisition_id: id,
-        p_approved_amount: hoAmount,
-        p_actioned_by: req.user.mobile_number,
-        p_remarks_approved_authority: remarks_approved_authority.trim()
-      });
+      const allocations = req.body.work_amounts;
+      const { data: approvedReq, error: rpcErr } = allocations
+        ? await supabase.rpc('approve_multi_work_subcontract_requisition', {
+          p_requisition_id: id, p_work_amounts: allocations, p_actioned_by: req.user.mobile_number,
+          p_remarks: remarks_approved_authority.trim()
+        })
+        : await supabase.rpc('approve_requisition_transact', {
+          p_requisition_id: id, p_approved_amount: hoAmount,
+          p_actioned_by: req.user.mobile_number, p_remarks_approved_authority: remarks_approved_authority.trim()
+        });
 
       if (rpcErr) {
         if (rpcErr.code === 'BAL01' || rpcErr.message?.includes('Insufficient available Zonal Office balance') || rpcErr.message?.includes('Insufficient available balance')) {
@@ -794,7 +811,7 @@ async function actOnRequisition(req, res) {
         if (rpcErr.code === 'BUD04' || rpcErr.message?.includes('exceeds the remaining Subcontractor Ledger balance')) {
           return res.status(422).json({ success: false, message: rpcErr.message });
         }
-        if (['P4B19', 'P6F03', 'P6F04'].includes(rpcErr.code) || rpcErr.message?.includes('exceeds the Final Approved subcontract authorization') || rpcErr.message?.includes('remaining Cost Estimate work capacity')) {
+        if (['P4B19', 'P6F03', 'P6F04', 'SDW15'].includes(rpcErr.code) || rpcErr.message?.includes('exceeds the Final Approved subcontract authorization') || rpcErr.message?.includes('remaining Cost Estimate work capacity')) {
           return res.status(422).json({ success: false, message: rpcErr.message, code: rpcErr.code });
         }
         throw rpcErr;
@@ -1187,6 +1204,18 @@ async function getSubcontractRequisitionReview(req, res) {
     const { work_order_no, material_main_head, subcontractor_id, subcontract_work_id, subcontract_measurement } = requisition;
     if (material_main_head !== 'Sub Contractor' || !subcontractor_id || !subcontract_work_id) {
       return res.status(422).json({ success: false, message: 'Requisition has no canonical subcontract scope.' });
+    }
+    const { data: workLines, error: workLinesError } = await supabase.from('subcontract_requisition_work_lines')
+      .select('*, subcontract_work_master(sub_head, material_details, unit)')
+      .eq('requisition_id', id)
+      .order('subcontract_work_id');
+    if (workLinesError) throw workLinesError;
+    if (workLines.length) {
+      const lines = await Promise.all(workLines.map(async (line) => ({
+        ...line,
+        capacity: await computeSubcontractFinanceCapacity(work_order_no, subcontractor_id, line.subcontract_work_id)
+      })));
+      return res.json({ success: true, work_lines: lines });
     }
     const [capacity, progressResult] = await Promise.all([
       computeSubcontractFinanceCapacity(work_order_no, subcontractor_id, subcontract_work_id),

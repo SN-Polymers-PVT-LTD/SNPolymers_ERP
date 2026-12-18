@@ -36,6 +36,11 @@ const createRequisitionSchema = {
     material_details: z.string().trim().optional().nullable(),
     subcontractor_id: z.string().regex(uuidRegex, 'Invalid subcontractor ID.').optional().nullable(),
     subcontract_work_id: z.string().regex(uuidRegex, 'Invalid subcontract work ID.').optional().nullable(),
+    work_lines: z.array(z.object({
+      subcontract_work_id: uuidSchema,
+      requested_amount: z.string().regex(/^\d{1,16}(\.\d{1,2})?$/),
+      claimed_work_qty: z.string().regex(/^\d{1,14}(\.\d{1,4})?$/).optional()
+    })).min(1).max(100).optional(),
     work_period_from: optionalWorkDate,
     work_period_to: optionalWorkDate,
     claimed_work_qty: z.string().trim().regex(/^\d{1,14}(\.\d{1,4})?$/,
@@ -64,14 +69,14 @@ const createRequisitionSchema = {
   }).refine(data => data.gst_bill !== 'Yes' || (data.gst_bill_pdf_attachment_id && data.gst_bill_pdf_attachment_id.trim() !== ''), {
     message: "gst_bill_pdf_attachment_id is required when GST Bill is 'Yes'.",
     path: ['gst_bill_pdf_attachment_id']
-  }).refine(data => data.material_main_head?.trim() !== 'Sub Contractor' || (data.subcontractor_id && data.subcontract_work_id), {
+  }).refine(data => data.material_main_head?.trim() !== 'Sub Contractor' || (data.subcontractor_id && (data.work_lines || data.subcontract_work_id)), {
     message: 'subcontractor_id and subcontract_work_id are required when material_main_head is Sub Contractor.',
     path: ['subcontractor_id']
   }).refine(hasValidMeasurementPeriod, {
     message: measurementPeriodError,
     path: ['work_period_from']
   }).refine(data => data.material_main_head === 'Sub Contractor' ||
-    (data.work_period_from == null && data.work_period_to == null && data.claimed_work_qty == null), {
+    (!data.work_lines && data.work_period_from == null && data.work_period_to == null && data.claimed_work_qty == null), {
     message: 'Work measurement is only available for Sub Contractor requisitions.',
     path: ['claimed_work_qty']
   }).refine(
@@ -111,6 +116,7 @@ const actOnRequisitionSchema = {
       errorMap: () => ({ message: "action must be 'Approve' or 'Hold'." })
     }),
     approved_amount: z.coerce.number().optional().nullable(),
+    work_amounts: z.record(uuidSchema, z.string().regex(/^\d{1,16}(\.\d{1,2})?$/)).optional(),
     remarks_approved_authority: z.string({
       required_error: 'remarks_approved_authority is required.'
     }).trim().min(1, 'remarks_approved_authority is required.')

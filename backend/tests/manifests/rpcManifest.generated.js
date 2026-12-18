@@ -163,6 +163,52 @@ module.exports = {
       ],
       "returns": "jsonb"
     },
+    "approve_acct_subcontract_work_split": {
+      "args": [
+        {
+          "name": "p_line_item_id",
+          "type": "uuid"
+        },
+        {
+          "name": "p_ho_pass_amount",
+          "type": "numeric"
+        },
+        {
+          "name": "p_actioned_by",
+          "type": "character varying"
+        },
+        {
+          "name": "p_work_amounts",
+          "type": "jsonb"
+        },
+        {
+          "name": "p_ho_remarks",
+          "type": "text DEFAULT NULL::text"
+        }
+      ],
+      "returns": "acct_requisition_line_items"
+    },
+    "approve_multi_work_subcontract_requisition": {
+      "args": [
+        {
+          "name": "p_requisition_id",
+          "type": "uuid"
+        },
+        {
+          "name": "p_work_amounts",
+          "type": "jsonb"
+        },
+        {
+          "name": "p_actioned_by",
+          "type": "character varying"
+        },
+        {
+          "name": "p_remarks",
+          "type": "text"
+        }
+      ],
+      "returns": "requisitions"
+    },
     "approve_requisition_transact": {
       "args": [
         {
@@ -372,6 +418,151 @@ module.exports = {
         }
       ],
       "returns": "jsonb"
+    },
+    "create_multi_work_subcontract_requisition": {
+      "args": [
+        {
+          "name": "p_requester_user_id",
+          "type": "character varying"
+        },
+        {
+          "name": "p_work_order_no",
+          "type": "character varying"
+        },
+        {
+          "name": "p_estimate_no",
+          "type": "character varying"
+        },
+        {
+          "name": "p_estimate_amount",
+          "type": "numeric"
+        },
+        {
+          "name": "p_state",
+          "type": "character varying"
+        },
+        {
+          "name": "p_district",
+          "type": "character varying"
+        },
+        {
+          "name": "p_area_code",
+          "type": "character varying"
+        },
+        {
+          "name": "p_department",
+          "type": "character varying"
+        },
+        {
+          "name": "p_site_details",
+          "type": "text"
+        },
+        {
+          "name": "p_requisition_no",
+          "type": "character varying"
+        },
+        {
+          "name": "p_material_main_head",
+          "type": "character varying"
+        },
+        {
+          "name": "p_requisition_pdf_url",
+          "type": "text"
+        },
+        {
+          "name": "p_original_filename",
+          "type": "character varying"
+        },
+        {
+          "name": "p_requisition_amount",
+          "type": "numeric"
+        },
+        {
+          "name": "p_gst_bill",
+          "type": "gst_bill_enum"
+        },
+        {
+          "name": "p_gst_bill_pdf_url",
+          "type": "text"
+        },
+        {
+          "name": "p_bank_details",
+          "type": "text"
+        },
+        {
+          "name": "p_expen_head_remarks",
+          "type": "text"
+        },
+        {
+          "name": "p_requisition_status",
+          "type": "requisition_status_enum"
+        },
+        {
+          "name": "p_created_by",
+          "type": "character varying"
+        },
+        {
+          "name": "p_material_sub_head",
+          "type": "character varying DEFAULT NULL::character varying"
+        },
+        {
+          "name": "p_material_details",
+          "type": "character varying DEFAULT NULL::character varying"
+        },
+        {
+          "name": "p_beneficiary_id",
+          "type": "uuid DEFAULT NULL::uuid"
+        },
+        {
+          "name": "p_beneficiary_name",
+          "type": "character varying DEFAULT NULL::character varying"
+        },
+        {
+          "name": "p_beneficiary_ac_no",
+          "type": "character varying DEFAULT NULL::character varying"
+        },
+        {
+          "name": "p_beneficiary_ifsc",
+          "type": "character varying DEFAULT NULL::character varying"
+        },
+        {
+          "name": "p_beneficiary_bank_name",
+          "type": "character varying DEFAULT NULL::character varying"
+        },
+        {
+          "name": "p_beneficiary_bank_id",
+          "type": "uuid DEFAULT NULL::uuid"
+        },
+        {
+          "name": "p_zo_user_id",
+          "type": "character varying DEFAULT NULL::character varying"
+        },
+        {
+          "name": "p_requisition_pdf_attachment_id",
+          "type": "uuid DEFAULT NULL::uuid"
+        },
+        {
+          "name": "p_gst_bill_pdf_attachment_id",
+          "type": "uuid DEFAULT NULL::uuid"
+        },
+        {
+          "name": "p_subcontractor_id",
+          "type": "uuid DEFAULT NULL::uuid"
+        },
+        {
+          "name": "p_work_lines",
+          "type": "jsonb DEFAULT NULL::jsonb"
+        },
+        {
+          "name": "p_work_period_from",
+          "type": "date DEFAULT NULL::date"
+        },
+        {
+          "name": "p_work_period_to",
+          "type": "date DEFAULT NULL::date"
+        }
+      ],
+      "returns": "requisitions"
     },
     "create_payroll_adjustment": {
       "args": [

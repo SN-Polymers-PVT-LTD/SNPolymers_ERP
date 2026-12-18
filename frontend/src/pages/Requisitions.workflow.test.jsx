@@ -106,7 +106,10 @@ describe('Requisitions Workflow Tests', () => {
     });
   });
 
-  it('shows logged period progress and submits only the optional measurement inputs', async () => {
+  it.each([
+    ['shows logged period progress and submits the single-work measurement', false],
+    ['submits checked subcontract works as one requisition', true]
+  ])('%s', async (_description, combined) => {
     const estimate = estimatesFixture[0];
     renderPage(<Requisitions />, {
       role: 'je',
@@ -118,7 +121,7 @@ describe('Requisitions Workflow Tests', () => {
           subcontractor_id: 'contractor-1', subcontractor_name: 'Pipeline Contractor',
           scopes: [{ work_order_no: 'WO-101', works: [{
             subcontract_work_id: 'work-1', sub_head: 'Pipeline', material_details: 'Laying', unit: 'm'
-          }] }]
+          }, { subcontract_work_id: 'work-2', sub_head: 'Chamber', material_details: 'Construction', unit: 'Job' }] }]
         }] },
         '/requisitions/subcontract-finance-capacity': { success: true, capacity: { effective_available_capacity: 400000 } },
         '/requisitions/subcontract-work-context': { success: true, progress: {
@@ -134,9 +137,32 @@ describe('Requisitions Workflow Tests', () => {
     const modal = await fillJeRequisitionForm('Sub Contractor');
     await within(modal).findByRole('option', { name: 'Pipeline Contractor' });
     fireEvent.change(within(modal).getByRole('combobox', { name: /^Subcontractor/ }), { target: { value: 'contractor-1' } });
-    fireEvent.change(within(modal).getByRole('combobox', { name: /^Subcontract Work/ }), { target: { value: 'work-1' } });
+    fireEvent.click(within(modal).getByRole('checkbox', { name: /Pipeline.*Laying/ }));
     fireEvent.change(await within(modal).findByLabelText('Work period from'), { target: { value: '2025-12-01' } });
     fireEvent.change(within(modal).getByLabelText('Work period to'), { target: { value: '2025-12-15' } });
+    if (combined) {
+      fireEvent.click(within(modal).getByRole('checkbox', { name: /Chamber.*Construction/ }));
+      const pipeline = await within(modal).findByRole('region', { name: 'Pipeline · Laying' });
+      const chamber = await within(modal).findByRole('region', { name: 'Chamber · Construction' });
+      expect(within(pipeline).getByText('₹625.00')).toBeInTheDocument();
+      expect(within(chamber).getByText('5.00 m')).toBeInTheDocument();
+      expect(within(modal).queryByRole('region', { name: 'Logged work progress' })).not.toBeInTheDocument();
+      fireEvent.change(within(modal).getByLabelText(/Requested amount for Pipeline/), { target: { value: '200' } });
+      fireEvent.change(within(modal).getByLabelText(/Requested amount for Chamber/), { target: { value: '100' } });
+      fireEvent.submit(modal.querySelector('#requisition-creation-form'));
+      assertApiCalledWith(create, {
+        url: '/requisitions',
+        partialBody: {
+          requisition_amount: 300, subcontractor_id: 'contractor-1',
+          work_period_from: '2025-12-01', work_period_to: '2025-12-15',
+          work_lines: [
+            { subcontract_work_id: 'work-1', requested_amount: '200' },
+            { subcontract_work_id: 'work-2', requested_amount: '100' }
+          ]
+        }
+      });
+      return;
+    }
     fireEvent.change(within(modal).getByLabelText('Claimed quantity'), { target: { value: '0' } });
     expect(await within(modal).findByText('5.00 m')).toBeInTheDocument();
     expect(within(modal).getByText('₹125.00 / m')).toBeInTheDocument();

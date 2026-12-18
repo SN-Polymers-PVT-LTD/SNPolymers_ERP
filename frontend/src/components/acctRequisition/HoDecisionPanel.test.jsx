@@ -1,7 +1,11 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { getSubcontractRequisitionReview } from '../../api/requisitionsApi';
 import HoDecisionPanel from './HoDecisionPanel';
+
+vi.mock('../../api/requisitionsApi', () => ({ getSubcontractRequisitionReview: vi.fn() }));
 
 const pendingItem = { id: 'item-1', requisition_status: 'Pending HO Review' };
 
@@ -56,6 +60,29 @@ describe('HoDecisionPanel — a controlled staging form, not a per-row submitter
   it('shows the Pass Amount field only for Partially Approve', () => {
     renderPanel({ decision: { action: 'PartiallyApprove', ho_pass_amount: '', ho_remarks: '' } });
     expect(screen.getByText(/pass amount/i)).toBeInTheDocument();
+  });
+
+  it('stages the split and total for a source-linked partial payment', async () => {
+    getSubcontractRequisitionReview.mockResolvedValue({ data: { work_lines: [
+      { id: 'pipe', requested_amount: '200.00', approved_amount: '180.00', subcontract_work_master: { sub_head: 'Pipeline' } },
+      { id: 'chamber', requested_amount: '100.00', approved_amount: '90.00', subcontract_work_master: { sub_head: 'Chamber' } }
+    ] } });
+    const change = vi.fn();
+    function Review() {
+      const [decision, setDecision] = React.useState({ action: 'PartiallyApprove' });
+      return <HoDecisionPanel item={{ ...pendingItem, source_requisition_id: 'req-1' }} decision={decision}
+        onDecisionChange={(id, next) => { change(id, next); setDecision(next); }} />;
+    }
+    render(<QueryClientProvider client={new QueryClient()}><Review /></QueryClientProvider>);
+    const pipeline = await screen.findByRole('textbox', { name: /Pass amount for Pipeline/ });
+    expect(screen.getByText('Requested ₹200.00 · Approved ₹180.00')).toBeInTheDocument();
+    fireEvent.change(pipeline, { target: { value: '181' } });
+    expect(screen.getByRole('status')).toHaveTextContent('exceeds');
+    fireEvent.change(pipeline, { target: { value: '120' } });
+    fireEvent.change(screen.getByRole('textbox', { name: /Pass amount for Chamber/ }), { target: { value: '80' } });
+    expect(change).toHaveBeenLastCalledWith('item-1', expect.objectContaining({
+      work_amounts: { pipe: '120', chamber: '80' }, ho_pass_amount: '200.00'
+    }));
   });
 
   it('disables all inputs while a batch submit is in flight (disabled prop)', () => {

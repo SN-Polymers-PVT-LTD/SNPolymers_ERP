@@ -942,6 +942,34 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
     expect(details.statusCode).toBe(200);
     expect(details.body.requisition.subcontract_measurement).toEqual(requisition.subcontract_measurement);
 
+    const { data: combinedAttachment, error: combinedAttachmentError } = await supabase.from('requisition_attachments').insert({
+      bucket: 'requisition-pdfs', storage_path: `measurement/combined-${suffix}.pdf`,
+      kind: 'requisition_pdf', status: 'pending', uploaded_by: je3.mobile.canonical
+    }).select('attachment_id').single();
+    expect(combinedAttachmentError).toBeNull();
+    const combined = await requestAppJson('POST', path, {
+      cookie, body: {
+        ...body, requisition_no: `REQ-SDW-COMB-${suffix}`,
+        subcontract_work_id: undefined, claimed_work_qty: undefined,
+        requisition_pdf_attachment_id: combinedAttachment.attachment_id,
+        work_lines: [{ subcontract_work_id: workMainId, requested_amount: '1.00' }]
+      }
+    });
+    expect(combined.statusCode, JSON.stringify(combined.body)).toBe(201);
+    const combinedId = combined.body.requisition.requisition_id;
+    const combinedReview = await requestAppJson('GET', `${path}/${combinedId}/subcontract-review`, { cookie: cookieFor(zo1) });
+    expect(combinedReview.statusCode).toBe(200);
+    expect(combinedReview.body.work_lines).toMatchObject([
+      { subcontract_work_id: workMainId, measurement: { period_logged_qty: '2.1250' } }
+    ]);
+    const action = await requestAppJson('PATCH', `${path}/${combinedId}/action`, {
+      cookie: cookieFor(zo1), body: {
+        action: 'Approve', approved_amount: 1, remarks_approved_authority: 'Approved work allocation',
+        work_amounts: { [combinedReview.body.work_lines[0].id]: '1.00' }
+      }
+    });
+    expect(action.statusCode, JSON.stringify(action.body)).toBe(200);
+
     const { data: mappings, error: mappingsError } = await supabase.from('work_order_mappings')
       .select('id').eq('work_order_no', woMain).eq('is_active', true);
     expect(mappingsError).toBeNull();

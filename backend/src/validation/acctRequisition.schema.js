@@ -128,6 +128,7 @@ const updateLineItemSchema = {
 const acctLineItemActionFields = {
   action:         z.enum(['Approve', 'PartiallyApprove', 'CreditApprove', 'Hold', 'Return', 'Reject']),
   ho_pass_amount: z.coerce.number().positive().optional().nullable(),
+  work_amounts: z.record(uuidSchema, z.string().regex(/^\d{1,16}(\.\d{1,2})?$/)).optional(),
   ho_remarks:     z.string().trim().optional().nullable(),
 };
 const acctLineItemActionRefine = (data, ctx) => {

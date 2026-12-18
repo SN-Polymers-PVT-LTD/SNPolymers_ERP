@@ -64,6 +64,7 @@
     "requisitions",
     "sessions",
     "subcontract_daily_work_entries",
+    "subcontract_requisition_work_lines",
     "subcontract_estimate_revision_log",
     "subcontract_work_master",
     "subcontractor_balances",
