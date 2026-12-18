@@ -125,6 +125,93 @@ describe('exportAllSubcontractorLedgersToExcel', () => {
   });
 });
 
+describe('subcontractor multi-work requisition and release ledger export contracts', () => {
+  beforeEach(() => {
+    mockAppendSheet.mockClear();
+    mockWriteFile.mockClear();
+    mockJsonToSheet.mockClear();
+  });
+
+  test('buildFullLedgerRequisitionRow uses canonical subcontractor_name and individual work_lines instead of placeholder strings', async () => {
+    const { buildFullLedgerRequisitionRow } = await import('./exportHelpers');
+    const row = buildFullLedgerRequisitionRow({
+      requisition_no: 'REQ-MULTI-01',
+      work_order_no: 'WO-101',
+      material_sub_head: 'Multiple subcontract works',
+      material_details: '2 subcontract work items',
+      subcontractor: { subcontractor_name: 'Apex Infra Solutions' },
+      work_lines: [
+        { subcontract_work_master: { sub_head: 'Civil', material_details: 'Excavation' } },
+        { subcontract_work_master: { sub_head: 'Plumbing', material_details: 'CPVC Pipe' } }
+      ],
+      requisition_status: 'Approved',
+      payment_status: 'PENDING',
+      payment_destination: 'HEAD_OFFICE',
+      requisition_amount: 15000,
+      approved_amount: 12000
+    }, 0);
+
+    expect(row[3]).toBe('Apex Infra Solutions');
+    expect(row[4]).toBe('Civil (Excavation), Plumbing (CPVC Pipe)');
+  });
+
+  test('exportSubcontractorRequisitionsToExcel writes canonical subcontractor name and work_lines scope', async () => {
+    const { exportSubcontractorRequisitionsToExcel } = await import('./exportHelpers');
+    await exportSubcontractorRequisitionsToExcel([
+      {
+        requisition_no: 'REQ-MULTI-01',
+        work_order_no: 'WO-101',
+        material_sub_head: 'Multiple subcontract works',
+        material_details: '2 subcontract work items',
+        subcontractor_name: 'Apex Infra Solutions',
+        work_lines: [
+          { subcontract_work_master: { sub_head: 'Civil', material_details: 'Excavation' } },
+          { subcontract_work_master: { sub_head: 'Electrical', material_details: 'Wiring' } }
+        ],
+        requisition_status: 'Pending',
+        payment_status: 'PENDING',
+        requisition_amount: 10000
+      }
+    ]);
+
+    expect(mockAppendSheet).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'Subcontractor Requisitions');
+    expect(mockWriteFile).toHaveBeenCalledTimes(1);
+  });
+
+  test('exportSubcontractorLedgerStatementToExcel exports cleanly when entries contain REQUISITION_RELEASE credits', async () => {
+    const { exportSubcontractorLedgerStatementToExcel } = await import('./exportHelpers');
+    await exportSubcontractorLedgerStatementToExcel({
+      subcontractor: 'Apex Infra Solutions',
+      subHead: 'Civil',
+      workOrder: 'WO-101',
+      balance: { approved_scope: 50000, reserved: 0, paid: 10000, remaining: 40000 },
+      entries: [
+        {
+          ledger_id: 'l-pay',
+          transaction_type: 'REQUISITION_PAYMENT',
+          debit_amount: 10000,
+          credit_amount: 0,
+          amount: -10000,
+          cumulative_paid: 10000,
+          created_at: '2026-12-10T10:00:00Z'
+        },
+        {
+          ledger_id: 'l-rel',
+          transaction_type: 'REQUISITION_RELEASE',
+          debit_amount: 0,
+          credit_amount: 5000,
+          amount: 5000,
+          cumulative_paid: 10000,
+          created_at: '2026-12-11T10:00:00Z'
+        }
+      ]
+    });
+
+    expect(mockAppendSheet).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'Ledger Statement');
+    expect(mockWriteFile).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('employee and permanent pay structure export contracts', () => {
   beforeEach(() => {
     mockAppendSheet.mockClear();

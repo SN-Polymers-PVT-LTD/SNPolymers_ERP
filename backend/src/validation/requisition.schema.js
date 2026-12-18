@@ -1,10 +1,28 @@
 const { z } = require('zod');
+const { getTodayIstDateString } = require('./dailyProgress.schema');
 
 const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const uuidSchema = z.string().regex(uuidRegex, 'Invalid requisition ID.');
 const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 // Indian bank account numbers commonly run 9-18 digits, numeric only.
 const accountNumberRegex = /^\d{9,18}$/;
+const optionalWorkDate = z.iso.date().nullable().optional();
+
+function hasValidMeasurementPeriod({ work_period_from: from, work_period_to: to }) {
+  return (!from && !to) || Boolean(from && to && from <= to && to <= getTodayIstDateString());
+}
+
+const measurementPeriodError = 'Provide both work dates in order, through today in Asia/Kolkata.';
+
+const getSubcontractRequisitionProgressSchema = {
+  query: z.object({
+    work_order_no: z.string().trim().min(1),
+    subcontractor_id: z.string().regex(uuidRegex),
+    subcontract_work_id: z.string().regex(uuidRegex),
+    work_period_from: optionalWorkDate,
+    work_period_to: optionalWorkDate
+  }).refine(hasValidMeasurementPeriod, { message: measurementPeriodError, path: ['work_period_from'] })
+};
 
 const createRequisitionSchema = {
   body: z.object({
@@ -18,6 +36,15 @@ const createRequisitionSchema = {
     material_details: z.string().trim().optional().nullable(),
     subcontractor_id: z.string().regex(uuidRegex, 'Invalid subcontractor ID.').optional().nullable(),
     subcontract_work_id: z.string().regex(uuidRegex, 'Invalid subcontract work ID.').optional().nullable(),
+    work_lines: z.array(z.object({
+      subcontract_work_id: uuidSchema,
+      requested_amount: z.string().regex(/^\d{1,16}(\.\d{1,2})?$/),
+      claimed_work_qty: z.string().regex(/^\d{1,14}(\.\d{1,4})?$/).optional()
+    })).min(1).max(100).optional(),
+    work_period_from: optionalWorkDate,
+    work_period_to: optionalWorkDate,
+    claimed_work_qty: z.string().trim().regex(/^\d{1,14}(\.\d{1,4})?$/,
+      'Enter a nonnegative quantity with up to four decimal places.').nullable().optional(),
     requisition_pdf_attachment_id: z.string({ required_error: 'requisition_pdf_attachment_id is required. Upload the PDF first.' })
       .regex(uuidRegex, 'Invalid requisition PDF attachment ID. Upload the PDF first.'),
     // Now the only human-readable filename source once storage paths are UUID-based
@@ -42,9 +69,16 @@ const createRequisitionSchema = {
   }).refine(data => data.gst_bill !== 'Yes' || (data.gst_bill_pdf_attachment_id && data.gst_bill_pdf_attachment_id.trim() !== ''), {
     message: "gst_bill_pdf_attachment_id is required when GST Bill is 'Yes'.",
     path: ['gst_bill_pdf_attachment_id']
-  }).refine(data => data.material_main_head?.trim() !== 'Sub Contractor' || (data.subcontractor_id && data.subcontract_work_id), {
+  }).refine(data => data.material_main_head?.trim() !== 'Sub Contractor' || (data.subcontractor_id && (data.work_lines || data.subcontract_work_id)), {
     message: 'subcontractor_id and subcontract_work_id are required when material_main_head is Sub Contractor.',
     path: ['subcontractor_id']
+  }).refine(hasValidMeasurementPeriod, {
+    message: measurementPeriodError,
+    path: ['work_period_from']
+  }).refine(data => data.material_main_head === 'Sub Contractor' ||
+    (!data.work_lines && data.work_period_from == null && data.work_period_to == null && data.claimed_work_qty == null), {
+    message: 'Work measurement is only available for Sub Contractor requisitions.',
+    path: ['claimed_work_qty']
   }).refine(
     data => Boolean(data.beneficiary_id) || Boolean(data.beneficiary_name && data.beneficiary_ac_no && data.beneficiary_ifsc && data.beneficiary_bank_id),
     {
@@ -82,6 +116,7 @@ const actOnRequisitionSchema = {
       errorMap: () => ({ message: "action must be 'Approve' or 'Hold'." })
     }),
     approved_amount: z.coerce.number().optional().nullable(),
+    work_amounts: z.record(uuidSchema, z.string().regex(/^\d{1,16}(\.\d{1,2})?$/)).optional(),
     remarks_approved_authority: z.string({
       required_error: 'remarks_approved_authority is required.'
     }).trim().min(1, 'remarks_approved_authority is required.')
@@ -141,6 +176,7 @@ const adjustSubcontractorBalanceSchema = {
 
 module.exports = {
   createRequisitionSchema,
+  getSubcontractRequisitionProgressSchema,
   actOnRequisitionSchema,
   cancelRequisitionSchema,
   adjustSubcontractorBalanceSchema,

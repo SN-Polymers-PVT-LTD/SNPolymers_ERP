@@ -44,6 +44,7 @@ function mapAcctRpcError(rpcErr) {
     case 'STA11':
     case 'STA12':
       return { status: 409, message: rpcErr.message };
+    case 'SDW15':
     case 'VAL01':
     case 'VAL02':
     case 'VAL03':
@@ -757,7 +758,13 @@ async function actOnLineItem(req, res) {
       });
     }
 
-    if (action === 'Approve' || action === 'PartiallyApprove') {
+    if (action === 'PartiallyApprove' && work_amounts) {
+      ({ data, error: rpcErr } = await supabase.rpc('approve_acct_subcontract_work_split', {
+        p_line_item_id: itemId, p_ho_pass_amount: ho_pass_amount,
+        p_actioned_by: req.user.mobile_number, p_work_amounts: work_amounts,
+        p_ho_remarks: ho_remarks?.trim() || null
+      }));
+    } else if (action === 'Approve' || action === 'PartiallyApprove') {
       ({ data, error: rpcErr } = await supabase.rpc('approve_acct_line_item_transact', {
         p_line_item_id: itemId,
         p_ho_process: action === 'Approve' ? 'Approved' : 'Partially Approved',
@@ -899,6 +906,7 @@ async function actOnLineItemsBatch(req, res) {
         line_item_id: a.line_item_id,
         action: a.action,
         ho_pass_amount: a.ho_pass_amount ?? null,
+        ...(a.work_amounts && { work_amounts: a.work_amounts }),
         ho_remarks: a.ho_remarks?.trim() || null
       })),
       p_actioned_by: req.user.mobile_number

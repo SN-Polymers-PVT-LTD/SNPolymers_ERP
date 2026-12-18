@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+import { telegramRequests } from '../../helpers/mockTelegramTransport';
 const { supabase } = require('../../../src/db/supabase');
 const {
   notifyAccountsFundRequestSubmitted,
@@ -331,17 +332,10 @@ describe('Telegram Notifications Suite', () => {
     expect(hasAttempted).toBe(true);
   });
 
-  test('Test 7: notifyHoRequisitionSubmitted logs notification trigger', async () => {
+  test('Test 7: notifyHoRequisitionSubmitted sends the expected Telegram message', async () => {
     process.env.NODE_ENV = 'development';
 
-    const originalLog = console.log;
-    const originalWarn = console.warn;
-    const originalError = console.error;
-    let logs = '';
-
-    console.log = (...args) => { logs += args.join(' ') + '\n'; originalLog(...args); };
-    console.warn = (...args) => { logs += args.join(' ') + '\n'; originalWarn(...args); };
-    console.error = (...args) => { logs += args.join(' ') + '\n'; originalError(...args); };
+    const firstRequest = telegramRequests.length;
 
     const mockReq = {
       requester_user_id: jeUserBackup?.mobile_number || '+918888888888',
@@ -356,30 +350,20 @@ describe('Telegram Notifications Suite', () => {
     try {
       await notifyHoRequisitionSubmitted(mockReq);
     } finally {
-      console.log = originalLog;
-      console.warn = originalWarn;
-      console.error = originalError;
       process.env.NODE_ENV = originalEnvNodeEnv;
     }
 
-    const hasAttempted = logs.toLowerCase().includes('sent') ||
-                         logs.toLowerCase().includes('failed') ||
-                         logs.toLowerCase().includes('warning') ||
-                         logs.toLowerCase().includes('no active ho');
-    expect(hasAttempted).toBe(true);
+    const requests = telegramRequests.slice(firstRequest);
+    expect(requests.some((request) =>
+      request.pathname.endsWith('/sendMessage') &&
+      request.searchParams.get('text')?.includes(mockReq.requisition_no)
+    )).toBe(true);
   });
 
-  test('Test 8: notifyZoAndHoRequisitionActed (Approved) logs notification trigger', async () => {
+  test('Test 8: notifyZoAndHoRequisitionActed (Approved) sends the expected Telegram message', async () => {
     process.env.NODE_ENV = 'development';
 
-    const originalLog = console.log;
-    const originalWarn = console.warn;
-    const originalError = console.error;
-    let logs = '';
-
-    console.log = (...args) => { logs += args.join(' ') + '\n'; originalLog(...args); };
-    console.warn = (...args) => { logs += args.join(' ') + '\n'; originalWarn(...args); };
-    console.error = (...args) => { logs += args.join(' ') + '\n'; originalError(...args); };
+    const firstRequest = telegramRequests.length;
 
     const mockReq = {
       requester_user_id: jeUserBackup?.mobile_number || '+918888888888',
@@ -398,30 +382,20 @@ describe('Telegram Notifications Suite', () => {
     try {
       await notifyZoAndHoRequisitionActed(mockReq, mockUpdatedReq);
     } finally {
-      console.log = originalLog;
-      console.warn = originalWarn;
-      console.error = originalError;
       process.env.NODE_ENV = originalEnvNodeEnv;
     }
 
-    const hasAttempted = logs.toLowerCase().includes('sent') ||
-                         logs.toLowerCase().includes('failed') ||
-                         logs.toLowerCase().includes('warning') ||
-                         logs.toLowerCase().includes('no active zo/ho');
-    expect(hasAttempted).toBe(true);
+    const requests = telegramRequests.slice(firstRequest);
+    expect(requests.some((request) =>
+      request.pathname.endsWith('/sendMessage') &&
+      request.searchParams.get('text')?.includes(mockReq.requisition_no)
+    )).toBe(true);
   });
 
-  test('Test 9: notifyZoAndHoRequisitionActed (Hold) logs notification trigger', async () => {
+  test('Test 9: notifyZoAndHoRequisitionActed (Hold) sends the expected Telegram message', async () => {
     process.env.NODE_ENV = 'development';
 
-    const originalLog = console.log;
-    const originalWarn = console.warn;
-    const originalError = console.error;
-    let logs = '';
-
-    console.log = (...args) => { logs += args.join(' ') + '\n'; originalLog(...args); };
-    console.warn = (...args) => { logs += args.join(' ') + '\n'; originalWarn(...args); };
-    console.error = (...args) => { logs += args.join(' ') + '\n'; originalError(...args); };
+    const firstRequest = telegramRequests.length;
 
     const mockReq = {
       requester_user_id: jeUserBackup?.mobile_number || '+918888888888',
@@ -439,16 +413,13 @@ describe('Telegram Notifications Suite', () => {
     try {
       await notifyZoAndHoRequisitionActed(mockReq, mockUpdatedReq);
     } finally {
-      console.log = originalLog;
-      console.warn = originalWarn;
-      console.error = originalError;
       process.env.NODE_ENV = originalEnvNodeEnv;
     }
 
-    const hasAttempted = logs.toLowerCase().includes('sent') ||
-                         logs.toLowerCase().includes('failed') ||
-                         logs.toLowerCase().includes('warning') ||
-                         logs.toLowerCase().includes('no active zo/ho');
-    expect(hasAttempted).toBe(true);
+    const requests = telegramRequests.slice(firstRequest);
+    expect(requests.some((request) =>
+      request.pathname.endsWith('/sendMessage') &&
+      request.searchParams.get('text')?.includes(mockReq.requisition_no)
+    )).toBe(true);
   });
 });

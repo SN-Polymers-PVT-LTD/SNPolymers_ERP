@@ -98,4 +98,61 @@ describe('useDailyProgressUrlState hook', () => {
     });
     expect(result.current.showBreakRequestFlow).toBe(false);
   });
+
+  it('parses subcontractor tab params, clamps future work_date, and clears stale state on WO/tab transitions', () => {
+    const todayIst = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+
+    const { result } = renderHook(
+      () => useDailyProgressUrlState(),
+      {
+        wrapper: createWrapper(
+          '/daily-progress?tab=subcontractor&wo=WO-101&work_date=2099-05-01&sub_tab=history&sub_page=4&feed_page=3'
+        )
+      }
+    );
+
+    expect(result.current.currentTab).toBe('subcontractor');
+    expect(result.current.activeWONo).toBe('WO-101');
+    expect(result.current.workDate).toBe(todayIst);
+    expect(result.current.subTab).toBe('history');
+    expect(result.current.subPage).toBe(4);
+
+    act(() => {
+      result.current.selectWO('WO-202');
+    });
+    expect(result.current.activeWONo).toBe('WO-202');
+    expect(result.current.subPage).toBe(1);
+    expect(result.current.pageFeed).toBe(1);
+
+    act(() => {
+      result.current.setCurrentTab('directory');
+    });
+    expect(result.current.currentTab).toBe('directory');
+    expect(result.current.subTab).toBe('entry');
+    expect(result.current.activeWONo).toBe('');
+
+    act(() => {
+      result.current.jumpToSubcontractorTab('WO-777');
+    });
+    expect(result.current.currentTab).toBe('subcontractor');
+    expect(result.current.activeWONo).toBe('WO-777');
+    expect(result.current.subTab).toBe('entry');
+  });
+
+  it('opens the selected History date and Daily Entry in the same URL update', () => {
+    const { result } = renderHook(useDailyProgressUrlState, {
+      wrapper: createWrapper('/daily-progress?tab=subcontractor&wo=WO-101&sub_tab=history&work_date=2025-01-15')
+    });
+
+    act(() => result.current.openSubcontractorEntryForDate('2025-01-12'));
+
+    expect(result.current.subTab).toBe('entry');
+    expect(result.current.workDate).toBe('2025-01-12');
+    expect(result.current.activeWONo).toBe('WO-101');
+  });
 });

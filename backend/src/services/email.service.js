@@ -37,6 +37,8 @@ function escapeHtml(str) {
  * Decoupled as a background task to prevent blocking the HTTP response.
  */
 function sendEmail(subject, htmlBody) {
+  if (process.env.NODE_ENV === 'test') return;
+
   if (!adminEmailAddress) {
     console.warn('[Email Alert] Admin email recipient (ADMIN_EMAIL) is not configured.');
     return;

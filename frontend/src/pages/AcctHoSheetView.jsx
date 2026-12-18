@@ -154,6 +154,7 @@ const AcctHoSheetView = () => {
         line_item_id: itemId,
         action: decision.action,
         ho_pass_amount: decision.action === 'PartiallyApprove' ? Number(decision.ho_pass_amount) : undefined,
+        ...(decision.action === 'PartiallyApprove' && decision.work_amounts && { work_amounts: decision.work_amounts }),
         ho_remarks: decision.ho_remarks?.trim() || undefined
       });
     }

@@ -47,6 +47,10 @@ async function createRequisition(req, res) {
     material_details,
     subcontractor_id,
     subcontract_work_id,
+    work_lines,
+    work_period_from,
+    work_period_to,
+    claimed_work_qty,
     requisition_pdf_attachment_id,
     gst_bill_pdf_attachment_id,
     original_filename,
@@ -236,7 +240,7 @@ async function createRequisition(req, res) {
     if (material_main_head.trim() === 'Sub Contractor') {
       const [{ data: subcontractor, error: subcontractorError }, { data: work, error: workError }] = await Promise.all([
         supabase.from('subcontractor_master').select('id, is_active').eq('id', subcontractor_id).maybeSingle(),
-        supabase.from('subcontract_work_master').select('id, sub_head, material_details, is_active').eq('id', subcontract_work_id).maybeSingle()
+        supabase.from('subcontract_work_master').select('id, sub_head, material_details, is_active').eq('id', work_lines ? work_lines.map((line) => line.subcontract_work_id).sort()[0] : subcontract_work_id).maybeSingle()
       ]);
       if (subcontractorError) throw subcontractorError;
       if (workError) throw workError;
@@ -248,8 +252,8 @@ async function createRequisition(req, res) {
         await cleanupUploadedFiles();
         return res.status(422).json({ success: false, message: 'Selected subcontract work does not exist or is inactive.' });
       }
-      material_sub_head = work.sub_head;
-      material_details = work.material_details;
+      material_sub_head = work_lines?.length > 1 ? 'Multiple subcontract works' : work.sub_head;
+      material_details = work_lines?.length > 1 ? `${work_lines.length} subcontract work items` : work.material_details;
     } else {
       const { data: materialExists, error: materialErr } = await supabase
         .from('material_master')
@@ -291,7 +295,12 @@ async function createRequisition(req, res) {
     const resolvedBeneficiaryId = upsertedBeneficiaryId || beneficiary_id || null;
 
     // 5. Call the transactional RPC create_requisition_secure to insert atomically with lock and budget check
-    const rpcName = material_main_head.trim() === 'Sub Contractor' ? 'create_subcontract_requisition_secure' : 'create_requisition_secure';
+    const isSubcontract = material_main_head.trim() === 'Sub Contractor';
+    const hasMeasurement = isSubcontract && (work_period_from != null || claimed_work_qty != null);
+    let rpcName = 'create_requisition_secure';
+    if (isSubcontract) {
+      rpcName = work_lines ? 'create_multi_work_subcontract_requisition' : hasMeasurement ? 'create_subcontract_requisition_with_measurement_secure' : 'create_subcontract_requisition_secure';
+    }
     const rpcPayload = {
       p_requester_user_id: req.user.mobile_number,
       p_work_order_no: work_order_no.trim(),
@@ -325,9 +334,15 @@ async function createRequisition(req, res) {
       p_requisition_pdf_attachment_id: requisition_pdf_attachment_id,
       p_gst_bill_pdf_attachment_id: gst_bill === 'Yes' ? gst_bill_pdf_attachment_id : null
     };
-    if (rpcName === 'create_subcontract_requisition_secure') {
+    if (isSubcontract) {
       rpcPayload.p_subcontractor_id = subcontractor_id;
-      rpcPayload.p_subcontract_work_id = subcontract_work_id;
+      if (work_lines) rpcPayload.p_work_lines = work_lines;
+      else rpcPayload.p_subcontract_work_id = subcontract_work_id;
+    }
+    if (hasMeasurement || work_lines) {
+      rpcPayload.p_work_period_from = work_period_from ?? null;
+      rpcPayload.p_work_period_to = work_period_to ?? null;
+      if (!work_lines) rpcPayload.p_claimed_work_qty = claimed_work_qty ?? null;
     }
     const { data: newReq, error: rpcError } = await supabase.rpc(rpcName, rpcPayload);
 
@@ -369,7 +384,7 @@ async function createRequisition(req, res) {
           message: 'material_sub_head and material_details are required for a Sub Contractor requisition.'
         });
       }
-      if (['P4B70', 'P4B71', 'P4B72', 'P6F01', 'P6F02', 'P6F05'].includes(rpcError.code)) {
+      if (['P4B70', 'P4B71', 'P4B72', 'P6F01', 'P6F02', 'P6F05', 'SDW15'].includes(rpcError.code)) {
         return res.status(422).json({ success: false, code: rpcError.code, message: rpcError.message });
       }
       if (rpcError.code === 'EST02' || rpcError.code === 'EST01') {
@@ -509,6 +524,17 @@ async function getRequisitions(req, res) {
         mobiles.push(r.cancelled_by);
       });
       const userMap = await resolveDisplayNames(mobiles);
+      const subcontractorIds = [...new Set(requisitions.map((r) => r.subcontractor_id).filter(Boolean))];
+      const subcontractorMap = {};
+      if (subcontractorIds.length > 0) {
+        const { data: contractors } = await supabase
+          .from('subcontractor_master')
+          .select('id, subcontractor_name')
+          .in('id', subcontractorIds);
+        (contractors || []).forEach((c) => {
+          subcontractorMap[c.id] = c.subcontractor_name;
+        });
+      }
 
       for (const r of requisitions) {
         let remainingEstimateAmount = null;
@@ -544,6 +570,7 @@ async function getRequisitions(req, res) {
 
         enriched.push({
           ...r,
+          subcontractor_name: r.subcontractor_id ? (subcontractorMap[r.subcontractor_id] || null) : null,
           beneficiary_bank: r.beneficiary_bank_id ? {
             id: r.beneficiary_bank_id,
             bank_name: r.beneficiary_bank_name
@@ -668,10 +695,30 @@ async function getRequisitionById(req, res) {
       }
     }
 
+    let workLines = [];
+    let subcontractorName = null;
+    if (requisition.material_main_head === 'Sub Contractor' && requisition.subcontractor_id) {
+      const [workLinesRes, contractorRes] = await Promise.all([
+        supabase.from('subcontract_requisition_work_lines')
+          .select('*, subcontract_work_master(sub_head, material_details, unit)')
+          .eq('requisition_id', id)
+          .order('subcontract_work_id'),
+        supabase.from('subcontractor_master')
+          .select('subcontractor_name')
+          .eq('id', requisition.subcontractor_id)
+          .maybeSingle()
+      ]);
+      if (workLinesRes.error) throw workLinesRes.error;
+      workLines = workLinesRes.data || [];
+      subcontractorName = contractorRes.data?.subcontractor_name || null;
+    }
+
     return res.status(200).json({
       success: true,
       requisition: {
         ...requisition,
+        subcontractor_name: subcontractorName,
+        ...(workLines.length && { work_lines: workLines }),
         beneficiary_bank: requisition.beneficiary_bank_id ? {
           id: requisition.beneficiary_bank_id,
           bank_name: requisition.beneficiary_bank_name
@@ -764,12 +811,16 @@ async function actOnRequisition(req, res) {
       }
 
       // Call transactional RPC
-      const { data: approvedReq, error: rpcErr } = await supabase.rpc('approve_requisition_transact', {
-        p_requisition_id: id,
-        p_approved_amount: hoAmount,
-        p_actioned_by: req.user.mobile_number,
-        p_remarks_approved_authority: remarks_approved_authority.trim()
-      });
+      const allocations = req.body.work_amounts;
+      const { data: approvedReq, error: rpcErr } = allocations
+        ? await supabase.rpc('approve_multi_work_subcontract_requisition', {
+          p_requisition_id: id, p_work_amounts: allocations, p_actioned_by: req.user.mobile_number,
+          p_remarks: remarks_approved_authority.trim()
+        })
+        : await supabase.rpc('approve_requisition_transact', {
+          p_requisition_id: id, p_approved_amount: hoAmount,
+          p_actioned_by: req.user.mobile_number, p_remarks_approved_authority: remarks_approved_authority.trim()
+        });
 
       if (rpcErr) {
         if (rpcErr.code === 'BAL01' || rpcErr.message?.includes('Insufficient available Zonal Office balance') || rpcErr.message?.includes('Insufficient available balance')) {
@@ -781,7 +832,7 @@ async function actOnRequisition(req, res) {
         if (rpcErr.code === 'BUD04' || rpcErr.message?.includes('exceeds the remaining Subcontractor Ledger balance')) {
           return res.status(422).json({ success: false, message: rpcErr.message });
         }
-        if (['P4B19', 'P6F03', 'P6F04'].includes(rpcErr.code) || rpcErr.message?.includes('exceeds the Final Approved subcontract authorization') || rpcErr.message?.includes('remaining Cost Estimate work capacity')) {
+        if (['P4B19', 'P6F03', 'P6F04', 'SDW15'].includes(rpcErr.code) || rpcErr.message?.includes('exceeds the Final Approved subcontract authorization') || rpcErr.message?.includes('remaining Cost Estimate work capacity')) {
           return res.status(422).json({ success: false, message: rpcErr.message, code: rpcErr.code });
         }
         throw rpcErr;
@@ -1152,6 +1203,82 @@ async function getSubcontractFinanceCapacity(req, res) {
   }
 }
 
+async function getSubcontractRequisitionReview(req, res) {
+  const { id } = req.params;
+  if (!uuidRegex.test(id)) {
+    return res.status(400).json({ success: false, message: 'Invalid requisition ID.' });
+  }
+
+  try {
+    let query = supabase.from('requisitions')
+      .select('work_order_no, material_main_head, subcontractor_id, subcontract_work_id, subcontract_measurement')
+      .eq('requisition_id', id);
+    if (req.user.role === 'zo') {
+      query = query.eq('zo_user_id', req.user.mobile_number);
+    }
+    const { data: requisition, error } = await query.maybeSingle();
+    if (error) throw error;
+    if (!requisition) {
+      return res.status(404).json({ success: false, message: 'Requisition not found.' });
+    }
+
+    const { work_order_no, material_main_head, subcontractor_id, subcontract_work_id, subcontract_measurement } = requisition;
+    if (material_main_head !== 'Sub Contractor' || !subcontractor_id || !subcontract_work_id) {
+      return res.status(422).json({ success: false, message: 'Requisition has no canonical subcontract scope.' });
+    }
+    const { data: workLines, error: workLinesError } = await supabase.from('subcontract_requisition_work_lines')
+      .select('*, subcontract_work_master(sub_head, material_details, unit)')
+      .eq('requisition_id', id)
+      .order('subcontract_work_id');
+    if (workLinesError) throw workLinesError;
+    if (workLines.length) {
+      const lines = await Promise.all(workLines.map(async (line) => ({
+        ...line,
+        capacity: await computeSubcontractFinanceCapacity(work_order_no, subcontractor_id, line.subcontract_work_id)
+      })));
+      return res.json({ success: true, work_lines: lines });
+    }
+    const [capacity, progressResult] = await Promise.all([
+      computeSubcontractFinanceCapacity(work_order_no, subcontractor_id, subcontract_work_id),
+      supabase.rpc('get_subcontract_requisition_progress', {
+        p_work_order_no: work_order_no,
+        p_subcontractor_id: subcontractor_id,
+        p_subcontract_work_id: subcontract_work_id,
+        p_work_period_from: subcontract_measurement?.work_period_from ?? null,
+        p_work_period_to: subcontract_measurement?.work_period_to ?? null
+      })
+    ]);
+    if (progressResult.error) throw progressResult.error;
+    return res.json({ success: true, capacity, progress: progressResult.data });
+  } catch (error) {
+    console.error('getSubcontractRequisitionReview failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to load subcontract review figures.' });
+  }
+}
+
+async function getSubcontractRequisitionProgress(req, res) {
+  const { work_order_no, subcontractor_id, subcontract_work_id, work_period_from, work_period_to } = req.query;
+  try {
+    const allowed = await visibleWorkOrders(req.user);
+    if (allowed !== null && !allowed.includes(work_order_no)) {
+      return res.status(403).json({ success: false, message: 'You are not assigned to this Work Order.' });
+    }
+
+    const { data, error } = await supabase.rpc('get_subcontract_requisition_progress', {
+      p_work_order_no: work_order_no,
+      p_subcontractor_id: subcontractor_id,
+      p_subcontract_work_id: subcontract_work_id,
+      p_work_period_from: work_period_from ?? null,
+      p_work_period_to: work_period_to ?? null
+    });
+    if (error) throw error;
+    return res.json({ success: true, progress: data });
+  } catch (error) {
+    console.error(`getSubcontractRequisitionProgress failed: ${error.message}`);
+    return res.status(500).json({ success: false, message: 'Failed to load subcontract work progress.' });
+  }
+}
+
 /**
  * GET /api/v1/auth/requisitions/subcontractor-ledger
  * Browse view over subcontractor_balances (047_subcontractor_ledger.sql) —
@@ -1512,10 +1639,6 @@ async function getSubcontractorRequisitions(req, res) {
       dbQuery = dbQuery.eq('subcontractor_id', query.subcontractor_id);
     }
 
-    if (query.subcontract_work_id && uuidRegex.test(query.subcontract_work_id)) {
-      dbQuery = dbQuery.eq('subcontract_work_id', query.subcontract_work_id);
-    }
-
     if (dateBasis === 'approved') {
       dbQuery = dbQuery.not('zo_actioned_at', 'is', null);
     } else if (dateBasis === 'paid') {
@@ -1529,18 +1652,62 @@ async function getSubcontractorRequisitions(req, res) {
       dbQuery = dbQuery.lte(dateCol, `${query.date_to}T23:59:59.999+05:30`);
     }
 
-    dbQuery = dbQuery.order('material_details', { ascending: true }).order('created_at', { ascending: false });
+    dbQuery = dbQuery.order('material_details', { ascending: true })
+      .order('created_at', { ascending: false }).order('requisition_id');
 
-    const { data: requisitions, error } = await dbQuery;
-    if (error) throw error;
+    const pageSize = 1000;
+    const rawRequisitions = [];
+    const workLinesByReqId = {};
+    for (let offset = 0; ; offset += pageSize) {
+      const { data: requisitions, error } = await dbQuery.range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      const page = requisitions || [];
+      rawRequisitions.push(...page);
 
-    let filtered = requisitions || [];
+      // Bound the IN list independently of the work-line response size.
+      const ids = page.map((r) => r.requisition_id);
+      for (let start = 0; start < ids.length; start += 100) {
+        const workQuery = supabase.from('subcontract_requisition_work_lines')
+          .select('*, subcontract_work_master(sub_head, material_details, unit)')
+          .in('requisition_id', ids.slice(start, start + 100))
+          .order('subcontract_work_id').order('id');
+        for (let lineOffset = 0; ; lineOffset += pageSize) {
+          const { data: workLines, error: workLinesError } = await workQuery.range(lineOffset, lineOffset + pageSize - 1);
+          if (workLinesError) throw workLinesError;
+          const lines = workLines || [];
+          for (const line of lines) {
+            (workLinesByReqId[line.requisition_id] ??= []).push(line);
+          }
+          if (lines.length < pageSize) break;
+        }
+      }
+      if (page.length < pageSize) break;
+    }
+
+    let filtered = rawRequisitions.map((r) => ({
+      ...r,
+      subcontractor_name: r.subcontractor?.subcontractor_name || r.subcontractor_name || null,
+      work_lines: workLinesByReqId[r.requisition_id] || []
+    }));
+
+    if (query.subcontract_work_id && uuidRegex.test(query.subcontract_work_id)) {
+      filtered = filtered.filter((r) =>
+        r.subcontract_work_id === query.subcontract_work_id ||
+        r.work_lines.some((wl) => wl.subcontract_work_id === query.subcontract_work_id)
+      );
+    }
+
     if (query.search) {
       const term = query.search.toLowerCase();
       filtered = filtered.filter(r =>
         r.subcontractor?.subcontractor_name?.toLowerCase().includes(term) ||
+        r.subcontractor_name?.toLowerCase().includes(term) ||
         r.subcontract_work?.sub_head?.toLowerCase().includes(term) ||
         r.subcontract_work?.material_details?.toLowerCase().includes(term) ||
+        r.work_lines.some((wl) =>
+          wl.subcontract_work_master?.sub_head?.toLowerCase().includes(term) ||
+          wl.subcontract_work_master?.material_details?.toLowerCase().includes(term)
+        ) ||
         r.material_sub_head?.toLowerCase().includes(term) ||
         r.material_details?.toLowerCase().includes(term) ||
         r.work_order_no?.toLowerCase().includes(term) ||
@@ -1879,6 +2046,8 @@ module.exports = {
   getMainHeadCapacity,
   getSubcontractorCapacity,
   getSubcontractFinanceCapacity,
+  getSubcontractRequisitionProgress,
+  getSubcontractRequisitionReview,
   getSubcontractorLedger,
   getSubcontractorLedgerEntries,
   getSubcontractorRequisitions,

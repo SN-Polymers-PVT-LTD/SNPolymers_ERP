@@ -69,7 +69,36 @@ function getScenarioPayload(url, scenario, overrides = {}) {
     if (url.includes('/indian-banks')) return { success: true, indianBanks: [], data: [] };
     if (url.includes('/beneficiary-master')) return { success: true, beneficiaries: [], data: [] };
     if (url.includes('/beneficiaries')) return { success: true, beneficiaries: [], data: [] };
-        if (url.includes('/daily-progress')) return { success: true, reports: [], data: [] };
+    if (url.includes('/daily-progress/subcontractor/entry')) {
+      return {
+        success: true,
+        entry: {
+          work_order_no: 'WO-101',
+          work_date: '2026-12-14',
+          project_status: 'Running',
+          zo_user_id: null,
+          has_active_break: false,
+          active_break: null,
+          cost_estimate: null,
+          latest_cost_estimate: null,
+          can_write_scope: false,
+          can_write: false,
+          unavailable_reason: 'NO_FINAL_APPROVED_ESTIMATE',
+          unavailable_items: [],
+          rows: []
+        }
+      };
+    }
+    if (url.includes('/daily-progress/subcontractor/history')) {
+      return {
+        success: true,
+        work_order_no: 'WO-101',
+        rows: [],
+        filter_options: { contractors: [], works: [] },
+        pagination: { page: 1, limit: 20, total: 0, totalPages: 1 }
+      };
+    }
+    if (url.includes('/daily-progress')) return { success: true, reports: [], data: [] };
     if (url.includes('/activity-breaks')) return { success: true, activityBreaks: [], data: [] };
     if (url.includes('/analytics/audit-log')) return { success: true, data: [], totalCount: 0, totalPages: 1 };
     if (url.includes('/analytics/je-leaderboard')) return { success: true, leaderboard: [] };
@@ -96,6 +125,43 @@ function getScenarioPayload(url, scenario, overrides = {}) {
   // Populated scenario
   if (url.includes('/admin/users')) return { success: true, users: adminUsersFixture };
   if (url.includes('/purchase-data')) return { success: true, options: purchaseDataFixture, data: purchaseDataFixture, purchaseOptions: purchaseDataFixture };
+  if (url.includes('/daily-progress/subcontractor/entry')) {
+    return {
+      success: true,
+      entry: {
+        work_order_no: 'WO-101',
+        work_date: '2026-12-14',
+        project_status: 'Running',
+        zo_user_id: null,
+        has_active_break: false,
+        active_break: null,
+        cost_estimate: {
+          estimate_id: 'ce-101',
+          estimate_revision: 1,
+          estimate_status: 'Final Approved'
+        },
+        latest_cost_estimate: {
+          estimate_id: 'ce-101',
+          estimate_revision: 1,
+          estimate_status: 'Final Approved'
+        },
+        can_write_scope: true,
+        can_write: false,
+        unavailable_reason: null,
+        unavailable_items: [],
+        rows: []
+      }
+    };
+  }
+  if (url.includes('/daily-progress/subcontractor/history')) {
+    return {
+      success: true,
+      work_order_no: 'WO-101',
+      rows: [],
+      filter_options: { contractors: [], works: [] },
+      pagination: { page: 1, limit: 20, total: 0, totalPages: 1 }
+    };
+  }
   if (url.includes('/daily-progress/')) return { success: true, report: dailyProgressReportsFixture[0], data: dailyProgressReportsFixture[0] };
   if (url.includes('/daily-progress')) return { success: true, reports: dailyProgressReportsFixture, data: dailyProgressReportsFixture };
   if (url.includes('/activity-breaks')) return { success: true, activityBreaks: activityBreaksFixture, data: activityBreaksFixture };
@@ -129,8 +195,8 @@ function getScenarioPayload(url, scenario, overrides = {}) {
   if (url.includes('/acct-requisitions/particulars')) return { success: true, particulars: acctParticularsFixture, data: acctParticularsFixture };
   if (url.includes('/acct-requisitions/import-eligible-items')) return { success: true, items: acctImportEligibleFixture, data: acctImportEligibleFixture };
   if (url.includes('/acct-requisitions/payment-requisitions')) return { success: true, paymentRequisitions: acctPaymentRequisitionsFixture, requisitions: acctPaymentRequisitionsFixture, data: acctPaymentRequisitionsFixture };
-  if (url.includes('/requisitions/subcontractor-ledger/entries')) return { success: true, entries: [] };
-  if (url.includes('/requisitions/subcontractor-ledger/requisitions')) return { success: true, requisitions: [] };
+  if (url.includes('/requisitions/subcontractor-ledger/entries')) return { success: true, entries: overrides.subcontractorLedgerEntries || [] };
+  if (url.includes('/requisitions/subcontractor-ledger/requisitions')) return { success: true, requisitions: overrides.subcontractorRequisitions || [] };
   if (url.includes('/requisitions/subcontractor-ledger')) return {
     success: true,
     contractors: overrides.subcontractorLedger || [

@@ -8,6 +8,11 @@ const {
   getProgressReportById,
   addAuthorityRemarks
 } = require('../controllers/dailyProgress.controller');
+const {
+  getSubcontractDailyEntry,
+  saveSubcontractDailyEntry,
+  getSubcontractDailyHistory
+} = require('../controllers/subcontractDailyProgress.controller');
 const { uploadSitePhoto } = require('../controllers/dailyProgress.uploads.controller');
 
 const verifyJwt = require('../middleware/verifyJwt');
@@ -16,7 +21,10 @@ const validateRequest = require('../middleware/validateRequest');
 const {
   createProgressReportSchema,
   addRemarksSchema,
-  getReportByIdSchema
+  getReportByIdSchema,
+  getSubcontractDailyEntrySchema,
+  saveSubcontractDailyEntrySchema,
+  getSubcontractDailyHistorySchema
 } = require('../validation/dailyProgress.schema');
 
 const router = express.Router();
@@ -55,6 +63,28 @@ router.get(
   '/',
   requireRole(viewerRoles),
   getProgressReports
+);
+
+// Subcontractor Daily Work Entry routes (registered before /:id)
+router.get(
+  '/subcontractor/entry',
+  requireRole(viewerRoles),
+  validateRequest(getSubcontractDailyEntrySchema),
+  getSubcontractDailyEntry
+);
+
+router.put(
+  '/subcontractor/entry',
+  requireRole(creatorRoles),
+  validateRequest(saveSubcontractDailyEntrySchema),
+  saveSubcontractDailyEntry
+);
+
+router.get(
+  '/subcontractor/history',
+  requireRole(viewerRoles),
+  validateRequest(getSubcontractDailyHistorySchema),
+  getSubcontractDailyHistory
 );
 
 router.get(

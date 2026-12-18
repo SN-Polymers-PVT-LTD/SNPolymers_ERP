@@ -22,7 +22,7 @@ describe('Requisitions Workflow Tests', () => {
     vi.clearAllMocks();
   });
 
-  async function fillJeRequisitionForm() {
+  async function fillJeRequisitionForm(materialHead = 'Electrical') {
     fireEvent.click(await screen.findByRole('button', { name: /New Requisition/i }));
     const modal = (await screen.findByRole('heading', { name: /Create Requisition/i })).closest('.glass-panel');
     fireEvent.click(within(modal).getByRole('button', { name: /Next Step/i }));
@@ -30,7 +30,7 @@ describe('Requisitions Workflow Tests', () => {
     fireEvent.click(within(modal).getByRole('button', { name: /Next Step/i }));
     fireEvent.change(within(modal).getByPlaceholderText('e.g. REQ-WO-001'), { target: { value: 'REQ-WO-99' } });
     await waitFor(() => expect(within(modal).getByLabelText(/Material Main Head/i).options.length).toBeGreaterThan(1));
-    fireEvent.change(within(modal).getByLabelText(/Material Main Head/i), { target: { value: 'Electrical' } });
+    fireEvent.change(within(modal).getByLabelText(/Material Main Head/i), { target: { value: materialHead } });
     const upload = modal.querySelector('input[type="file"]');
     fireEvent.change(upload, { target: { files: [new File(['%PDF-1.4'], 'REQ-WO-99.pdf', { type: 'application/pdf' })] } });
     await within(modal).findByText('REQ-WO-99.pdf');
@@ -104,6 +104,278 @@ describe('Requisitions Workflow Tests', () => {
       expect(readLocation()).toContain('unrelated=keep');
       expect(readLocation()).not.toContain('create=');
     });
+  });
+
+  it.each([
+    ['shows logged period progress and submits the single-work measurement', false],
+    ['submits checked subcontract works as one requisition', true]
+  ])('%s', async (_description, combined) => {
+    const estimate = estimatesFixture[0];
+    renderPage(<Requisitions />, {
+      role: 'je',
+      overrides: {
+        '/estimates/est-cost-1': { success: true, items: [{ ...estimate.items[0], material_main_head: 'Sub Contractor' }] },
+        '/estimates': { success: true, estimates: [estimate] },
+        '/requisitions/indian-banks': { success: true, indianBanks: indianBanksFixture },
+        '/requisitions/subcontractor-ledger': { success: true, contractors: [{
+          subcontractor_id: 'contractor-1', subcontractor_name: 'Pipeline Contractor',
+          scopes: [{ work_order_no: 'WO-101', works: [{
+            subcontract_work_id: 'work-1', sub_head: 'Pipeline', material_details: 'Laying', unit: 'm'
+          }, { subcontract_work_id: 'work-2', sub_head: 'Chamber', material_details: 'Construction', unit: 'Job' }] }]
+        }] },
+        '/requisitions/subcontract-finance-capacity': { success: true, capacity: { effective_available_capacity: 400000 } },
+        '/requisitions/subcontract-work-context': { success: true, progress: {
+          unit: 'm', approved_qty: '36.0000', total_logged_qty: '16.0000', period_logged_qty: '5.0000',
+          effective_unit_rate: '125.00', total_logged_value: '2000.00', period_logged_value: '625.00'
+        } }
+      }
+    });
+    interceptApiCall(authApi, 'post', '/requisitions/upload/requisition-pdf', {
+      response: { storagePath: 'test/path.pdf', attachmentId: 'attachment-99', signedUrl: 'https://example.test/path.pdf' }
+    });
+    const create = interceptApiCall(authApi, 'post', (url) => url === '/requisitions', { response: { success: true } });
+    const modal = await fillJeRequisitionForm('Sub Contractor');
+    await within(modal).findByRole('option', { name: 'Pipeline Contractor' });
+    fireEvent.change(within(modal).getByRole('combobox', { name: /^Subcontractor/ }), { target: { value: 'contractor-1' } });
+    fireEvent.click(within(modal).getByRole('checkbox', { name: /Pipeline.*Laying/ }));
+    fireEvent.change(await within(modal).findByLabelText('Work period from'), { target: { value: '2025-12-01' } });
+    fireEvent.change(within(modal).getByLabelText('Work period to'), { target: { value: '2025-12-15' } });
+    if (combined) {
+      fireEvent.click(within(modal).getByRole('checkbox', { name: /Chamber.*Construction/ }));
+      expect(await within(modal).findAllByText('Effective available for this work')).toHaveLength(2);
+      await waitFor(() => expect(within(modal).getAllByText('Effective available for this work')
+        .map((label) => label.textContent)).toEqual(Array(2).fill(expect.stringMatching(/₹\s*4,00,000\.00/))));
+      const pipeline = await within(modal).findByRole('region', { name: 'Pipeline · Laying' });
+      const chamber = await within(modal).findByRole('region', { name: 'Chamber · Construction' });
+      expect(within(pipeline).getByText('₹625.00')).toBeInTheDocument();
+      fireEvent.change(within(modal).getByRole('textbox', { name: /Claimed quantity for Pipeline/ }), {
+        target: { value: '4' }
+      });
+      expect(within(modal).getByText(/Indicative claimed value ₹\s*500\.00/)).toBeInTheDocument();
+      expect(within(chamber).getByText('5.00 m')).toBeInTheDocument();
+      expect(within(modal).queryByRole('region', { name: 'Logged work progress' })).not.toBeInTheDocument();
+      fireEvent.change(within(modal).getByLabelText(/Requested amount for Pipeline/), { target: { value: '200' } });
+      fireEvent.change(within(modal).getByLabelText(/Requested amount for Chamber/), { target: { value: '100' } });
+      fireEvent.submit(modal.querySelector('#requisition-creation-form'));
+      assertApiCalledWith(create, {
+        url: '/requisitions',
+        partialBody: {
+          requisition_amount: 300, subcontractor_id: 'contractor-1',
+          work_period_from: '2025-12-01', work_period_to: '2025-12-15',
+          work_lines: [
+            { subcontract_work_id: 'work-1', requested_amount: '200', claimed_work_qty: '4' },
+            { subcontract_work_id: 'work-2', requested_amount: '100' }
+          ]
+        }
+      });
+      return;
+    }
+    fireEvent.change(within(modal).getByLabelText('Claimed quantity'), { target: { value: '0' } });
+    expect(await within(modal).findByText('5.00 m')).toBeInTheDocument();
+    expect(within(modal).getByText('₹125.00 / m')).toBeInTheDocument();
+    expect(within(modal).getByText('₹625.00')).toBeInTheDocument();
+    expect(within(modal).getByText('₹2,000.00')).toBeInTheDocument();
+    const claimed = within(modal).getByLabelText('Claimed quantity');
+    fireEvent.change(claimed, { target: { value: '5.0000' } });
+    expect(within(modal).queryByText(/Claimed quantity exceeds/)).not.toBeInTheDocument();
+    fireEvent.change(claimed, { target: { value: '5.0001' } });
+    expect(within(modal).getByText('Claimed quantity exceeds the 5 m logged for the selected dates.')).toBeInTheDocument();
+    fireEvent.submit(modal.querySelector('#requisition-creation-form'));
+    assertApiCalledWith(create, {
+      url: '/requisitions',
+      partialBody: {
+        work_period_from: '2025-12-01', work_period_to: '2025-12-15', claimed_work_qty: '5.0001',
+        subcontractor_id: 'contractor-1', subcontract_work_id: 'work-1'
+      }
+    });
+  });
+
+  it('shows the submitted measurement in workflow review and requisition details', async () => {
+    const requisition = {
+      ...requisitionsFixture[0], material_main_head: 'Sub Contractor',
+      subcontract_measurement: {
+        unit: 'm', work_period_from: '2025-12-01', work_period_to: '2025-12-15',
+        claimed_work_qty: '3.1255', period_logged_qty: '4.0000', total_logged_qty: '7.0000',
+        approved_qty: '36.0000', cost_estimate_revision: 2, captured_at: '2025-12-15T10:00:00Z'
+      }
+    };
+    renderPage(<Requisitions />, {
+      role: 'zo',
+      overrides: {
+        '/requisitions/req-501': { success: true, requisition },
+        '/requisitions': (url) => url === '/requisitions' ? { success: true, requisitions: [requisition] } : undefined
+      }
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: /Take Action/i }));
+    const review = await screen.findByRole('region', { name: 'Submitted measurement' });
+    expect(within(review).getByText('3.1255 m')).toBeInTheDocument();
+    expect(within(review).getByText('7.00 m')).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('Close'));
+
+    fireEvent.click(await screen.findByRole('button', { name: /View Details/i }));
+    const details = await screen.findByRole('region', { name: 'Submitted measurement' });
+    expect(within(details).getByText('2025-12-01 to 2025-12-15')).toBeInTheDocument();
+    expect(within(details).getByText('4.00 m')).toBeInTheDocument();
+  });
+
+  it('shows the assigned ZO balance once alongside individual work capacities', async () => {
+    const requisition = {
+      ...requisitionsFixture[0], material_main_head: 'Sub Contractor',
+      subcontractor_id: 'contractor-1', subcontract_work_id: 'work-1', zo_user_id: 'zo-1',
+      subcontract_measurement: { unit: 'm', claimed_work_qty: '3.1255', captured_at: '2025-12-15T10:00:00Z' }
+    };
+    renderPage(<Requisitions />, {
+      role: 'zo',
+      overrides: {
+        zonalBalances: [
+          { zo_user_id: 'zo-other', available_balance: 9876 },
+          { zo_user_id: 'zo-1', available_balance: 1234 }
+        ],
+        '/requisitions/req-501': { success: true, requisition },
+        '/requisitions': (url) => url === '/requisitions' ? { success: true, requisitions: [requisition] } : undefined
+      }
+    });
+    const deferred = createDeferred();
+    interceptApiCall(authApi, 'get', '/requisitions/req-501/subcontract-review', { deferred });
+    fireEvent.click(await screen.findByRole('button', { name: /Take Action/i }));
+    expect(screen.queryByRole('region', { name: 'Submitted measurement' })).not.toBeInTheDocument();
+    await act(async () => deferred.resolve({ data: { success: true, work_lines: [
+          { id: 'line-1', requested_amount: 200, capacity: { effective_available_capacity: 500 },
+            subcontract_work_master: { sub_head: 'Pipeline' } },
+          { id: 'line-2', requested_amount: 100, capacity: { effective_available_capacity: 400 },
+            subcontract_work_master: { sub_head: 'Chamber' } }
+        ] } }));
+    expect(screen.queryByText('3.1255 m')).not.toBeInTheDocument();
+    await screen.findByRole('textbox', { name: /Approve Pipeline/ });
+    expect(screen.getAllByText('Zonal Office Available Balance:')).toHaveLength(1);
+    expect(screen.getByText(/₹\s*1,234\.00/)).toBeInTheDocument();
+    expect(screen.queryByText(/₹\s*9,876\.00/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Effective available capacity ₹\s*500\.00/i)).toBeInTheDocument();
+    expect(screen.getByText(/Effective available capacity ₹\s*400\.00/i)).toBeInTheDocument();
+  });
+
+  it('displays actual subcontractor name and individual work items on multi-work Requisition Details', async () => {
+    const requisition = {
+      ...requisitionsFixture[0],
+      material_main_head: 'Sub Contractor',
+      material_sub_head: 'Multiple subcontract works',
+      material_details: '2 subcontract work items',
+      subcontractor_id: 'contractor-1',
+      subcontractor_name: 'subcontractor A',
+      beneficiary_name: 'shreyan ghosh',
+      beneficiary_ac_no: '234230283493808843',
+      beneficiary_ifsc: 'HDFC0000012',
+      beneficiary_bank_name: 'HDFC Bank',
+      bank_details: 'shreyan ghosh | A/C: 234230283493808843 | IFSC: HDFC0000012 | Bank: HDFC Bank',
+      work_lines: [
+        {
+          id: 'line-1',
+          requested_amount: 5000,
+          subcontract_work_master: { sub_head: 'Construction Work', material_details: 'Building', unit: 'JOB' },
+          measurement: null
+        },
+        {
+          id: 'line-2',
+          requested_amount: 7000,
+          subcontract_work_master: { sub_head: 'CPVC Pipe Line Work', material_details: 'CPVC Pipe Plumbing', unit: 'JOB' },
+          measurement: null
+        }
+      ]
+    };
+    renderPage(<Requisitions />, {
+      role: 'zo',
+      overrides: {
+        '/requisitions/req-501': { success: true, requisition },
+        '/requisitions': (url) => (url === '/requisitions' ? { success: true, requisitions: [requisition] } : undefined)
+      }
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: /View Details/i }));
+
+    expect(await screen.findByText('subcontractor A')).toBeInTheDocument();
+    expect(screen.getByText('Subcontract Works (2)')).toBeInTheDocument();
+    expect(screen.getByText('Construction Work, CPVC Pipe Line Work')).toBeInTheDocument();
+    expect(screen.getByText('Building (JOB)')).toBeInTheDocument();
+    expect(screen.queryByText('2 subcontract work items')).not.toBeInTheDocument();
+    expect(screen.getByText('HDFC0000012')).toBeInTheDocument();
+    expect(screen.queryByText('Bank Details')).not.toBeInTheDocument();
+  });
+
+  it('shows canonical subcontract finance capacity, live progress, and advisory consumption warning in ActionModal', async () => {
+    const requisition = {
+      ...requisitionsFixture[0],
+      requisition_amount: 1500,
+      material_main_head: 'Sub Contractor',
+      subcontractor_id: 'contractor-1',
+      subcontract_work_id: 'work-1',
+      subcontract_measurement: {
+        unit: 'm',
+        work_period_from: '2025-12-01',
+        work_period_to: '2025-12-15',
+        claimed_work_qty: '5.0000',
+        period_logged_qty: '5.0000',
+        total_logged_qty: '10.0000',
+        approved_qty: '36.0000',
+        cost_estimate_revision: 2,
+        captured_at: '2025-12-15T10:00:00Z'
+      }
+    };
+
+    const getSpy = vi.spyOn(authApi, 'get');
+    renderPage(<Requisitions />, {
+      role: 'zo',
+      overrides: {
+        '/requisitions/req-501/subcontract-review': {
+          success: true,
+          capacity: {
+            approved_capacity: 4500,
+            reserved_amount: 200,
+            paid_or_settled_amount: 600,
+            consumed_amount: 800,
+            available_contractor_capacity: 3900,
+            available_cost_estimate_capacity: 3800,
+            effective_available_capacity: 3700
+          },
+          progress: {
+            unit: 'm',
+            approved_qty: '36.0000',
+            total_logged_qty: '10.0000',
+            period_logged_qty: '3.0000',
+            effective_unit_rate: '100.00',
+            total_logged_value: '1000.00',
+            period_logged_value: '300.00'
+          }
+        },
+        '/requisitions/req-501': { success: true, requisition },
+        '/requisitions': (url) => (url === '/requisitions' ? { success: true, requisitions: [requisition] } : undefined)
+      }
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: /Take Action/i }));
+
+    expect(await screen.findByRole('region', { name: 'Current live work progress' })).toBeInTheDocument();
+    expect(screen.getByText(/Logged work or approved scope has changed since this request was submitted/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Effective Available Capacity:/i)).toBeInTheDocument();
+    expect(screen.getByText(/₹\s*3,700\.00/)).toBeInTheDocument();
+
+    // consumed (800) + default req (1500) = 2300 > live logged value (1000) -> advisory shows
+    expect(screen.getByText(/Advisory: Paid \/ Reserved/i)).toBeInTheDocument();
+
+    // Entering explicit 0 preserves 0 rather than falling back to requisitionAmount (800 + 0 <= 1000)
+    const amountInput = screen.getByPlaceholderText('0.00');
+    fireEvent.change(amountInput, { target: { value: '0' } });
+    expect(screen.queryByText(/Advisory: Paid \/ Reserved/i)).not.toBeInTheDocument();
+
+    // Should use canonical capacity/context instead of coarse Main Head capacity
+    expect(getSpy.mock.calls.some(([url]) => String(url).includes('/requisitions/capacity'))).toBe(false);
+    expect(getSpy).toHaveBeenCalledWith('/requisitions/req-501/subcontract-review', {
+      signal: expect.any(AbortSignal)
+    });
+    expect(getSpy.mock.calls.some(([url]) =>
+      ['/requisitions/subcontract-finance-capacity', '/requisitions/subcontract-work-context'].includes(url)
+    )).toBe(false);
+    getSpy.mockRestore();
   });
 
   describe('ZO / HO Action Workflow (Approve & Hold)', () => {

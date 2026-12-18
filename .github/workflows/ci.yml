@@ -103,7 +103,6 @@ jobs:
       JWT_REFRESH_EXPIRY: 7d
       NODE_ENV: test
       IDBP_FILTER_TEST_DATA: 'false'
-      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_MODE: 'disabled'
 
     steps:
