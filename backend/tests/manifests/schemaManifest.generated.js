@@ -4903,6 +4903,40 @@ module.exports = {
         }
       }
     },
+    "subcontract_daily_approved_scope": {
+      "columns": {
+        "estimate_id": {
+          "type": "uuid",
+          "udtName": "uuid",
+          "nullable": false,
+          "default": null
+        },
+        "work_order_no": {
+          "type": "character varying",
+          "udtName": "varchar",
+          "nullable": false,
+          "default": null
+        },
+        "estimate_revision": {
+          "type": "integer",
+          "udtName": "int4",
+          "nullable": false,
+          "default": null
+        },
+        "captured_at": {
+          "type": "timestamp with time zone",
+          "udtName": "timestamptz",
+          "nullable": false,
+          "default": "now()"
+        },
+        "scope": {
+          "type": "jsonb",
+          "udtName": "jsonb",
+          "nullable": false,
+          "default": null
+        }
+      }
+    },
     "subcontract_daily_work_entries": {
       "columns": {
         "id": {

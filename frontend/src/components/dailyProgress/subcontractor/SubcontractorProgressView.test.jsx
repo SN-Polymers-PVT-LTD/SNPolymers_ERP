@@ -501,6 +501,32 @@ describe('SubcontractorProgressView', () => {
     expect(onOpenEntryForDate).toHaveBeenCalledWith('2025-08-14');
   });
 
+  it('allows edits using the retained approved revision while the Cost Estimate is reopened', async () => {
+    dailyProgressApi.getSubcontractorDailyEntry.mockResolvedValue({
+      data: { success: true, entry: makeEntry({
+        using_retained_scope: true,
+        latest_cost_estimate: { estimate_id: 'ce-1', estimate_revision: 2, estimate_status: 'Estimate Reopened' }
+      }) }
+    });
+    renderView({ userRole: 'je' });
+    expect(await screen.findByText(/Using last approved Cost Estimate/)).toBeInTheDocument();
+    expect(screen.getByText('Last Approved Scope')).toBeInTheDocument();
+    expect(screen.queryByText(/Quantity saves are paused/i)).not.toBeInTheDocument();
+    const save = screen.getByRole('button', { name: /Save Progress/i });
+    expect(save).toBeDisabled();
+    const input = screen.getByRole('textbox', { name: /Metro Infra - Concreting on 2026-12-10/i });
+    await userEvent.type(input, '5');
+    expect(save).toBeEnabled();
+    dailyProgressApi.saveSubcontractorDailyEntry.mockResolvedValue({
+      data: { success: true, entry: makeEntry({ using_retained_scope: true }) }
+    });
+    await userEvent.click(save);
+    await waitFor(() => expect(dailyProgressApi.saveSubcontractorDailyEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ expected_cost_estimate_id: 'ce-1', expected_cost_estimate_revision: 1,
+        entries: [expect.objectContaining({ subcontractor_id: 'sub-2', completed_qty: '5' })] })
+    ));
+  });
+
   it('displays Estimate Reopened, Activity Break, and partial unavailable_items banners', async () => {
     dailyProgressApi.getSubcontractorDailyEntry.mockResolvedValue({
       data: {

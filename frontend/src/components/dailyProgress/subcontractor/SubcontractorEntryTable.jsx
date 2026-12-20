@@ -31,7 +31,7 @@ const UNAVAILABLE_REASON_COPY = {
     title: 'Cost Estimate Reopened',
     detail: (entry) => {
       const rev = entry?.latest_cost_estimate?.estimate_revision;
-      return `Cost Estimate${rev != null ? ` (Rev ${rev})` : ''} is currently in "Estimate Reopened" status. Quantity saves are paused until it is Final Approved again.`;
+      return `Cost Estimate${rev != null ? ` (Rev ${rev})` : ''} is currently in "Estimate Reopened" status. No retained approved scope is available. Quantity saves resume when the estimate is Final Approved.`;
     }
   },
   NO_FINAL_APPROVED_ESTIMATE: {
@@ -251,6 +251,12 @@ const SubcontractorEntryTable = ({
   return (
     <div className="space-y-4">
       {/* Contextual Status & Access Banners */}
+      {entry?.using_retained_scope && (
+        <div role="status" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
+          <p className="font-bold">Using last approved Cost Estimate (Rev {entry.cost_estimate?.estimate_revision})</p>
+          <p>Daily quantities use the last approved scope until the revised Cost Estimate is Final Approved.</p>
+        </div>
+      )}
       {unavailableMeta && (
         <div
           role="status"

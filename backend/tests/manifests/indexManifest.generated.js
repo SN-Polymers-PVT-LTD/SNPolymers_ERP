@@ -281,6 +281,10 @@ module.exports = {
       "table": "subcontractor_ledger",
       "definition": "CREATE INDEX idx_scl_relational_scope ON public.subcontractor_ledger USING btree (work_order_no, subcontractor_id, subcontract_work_id)"
     },
+    "idx_sdas_work_order": {
+      "table": "subcontract_daily_approved_scope",
+      "definition": "CREATE INDEX idx_sdas_work_order ON public.subcontract_daily_approved_scope USING btree (work_order_no, estimate_revision DESC)"
+    },
     "idx_sdwe_wo_history": {
       "table": "subcontract_daily_work_entries",
       "definition": "CREATE INDEX idx_sdwe_wo_history ON public.subcontract_daily_work_entries USING btree (work_order_no, work_date DESC, updated_at DESC, id DESC)"
@@ -500,6 +504,10 @@ module.exports = {
     "payroll_statutory_states_pkey": {
       "table": "payroll_statutory_states",
       "definition": "CREATE UNIQUE INDEX payroll_statutory_states_pkey ON public.payroll_statutory_states USING btree (id)"
+    },
+    "subcontract_daily_approved_scope_pkey": {
+      "table": "subcontract_daily_approved_scope",
+      "definition": "CREATE UNIQUE INDEX subcontract_daily_approved_scope_pkey ON public.subcontract_daily_approved_scope USING btree (estimate_id)"
     },
     "subcontract_daily_work_entries_pkey": {
       "table": "subcontract_daily_work_entries",

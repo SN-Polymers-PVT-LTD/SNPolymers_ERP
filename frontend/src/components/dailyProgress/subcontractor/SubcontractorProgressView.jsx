@@ -536,7 +536,7 @@ const SubcontractorProgressView = ({
                       }
                       showDot={false}
                     >
-                      {ceInfo.estimate_status}
+                      {serverEntry?.using_retained_scope ? 'Last Approved Scope' : ceInfo.estimate_status}
                     </Badge>
                   </>
                 ) : (
