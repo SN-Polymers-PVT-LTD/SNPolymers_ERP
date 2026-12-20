@@ -276,6 +276,30 @@ describe('subcontractDailyProgress — routes, validation, auth, and error mappi
       expect(rpcSpy).toHaveBeenCalledTimes(1);
     });
 
+    it('exposes the retained approved revision to mapped JEs and read-only reviewers', async () => {
+      vi.spyOn(supabase, 'from').mockImplementation((table) => makeChain({
+        data: table === 'projects_master'
+          ? { work_order_no: WO, status: 'Running', zo_user_id: '9100000001' }
+          : { id: 'active-mapping' },
+        error: null
+      }));
+      const retained = {
+        using_retained_scope: true, can_write_scope: true, rows: [],
+        cost_estimate: { estimate_id: CE_ID, estimate_revision: 3, estimate_status: 'Final Approved' },
+        latest_cost_estimate: { estimate_id: CE_ID, estimate_revision: 4, estimate_status: 'Estimate Reopened' }
+      };
+      vi.spyOn(supabase, 'rpc').mockResolvedValue({ data: retained, error: null });
+      for (const [role, can_write] of [['je', true], ['zo', false], ['ho', false], ['admin', false]]) {
+        const res = mockRes();
+        await getSubcontractDailyEntry({
+          query: { work_order_no: WO, work_date: '2026-12-14' },
+          user: { role, mobile_number: '9100000001' }
+        }, res);
+        expect(res.statusCode).toBe(200);
+        expect(res.jsonData.entry).toMatchObject({ ...retained, can_write });
+      }
+    });
+
     it('returns 422 when history page overflows PostgreSQL int4 offset without hitting DB', async () => {
       const fromSpy = vi.spyOn(supabase, 'from');
       const rpcSpy = vi.spyOn(supabase, 'rpc');

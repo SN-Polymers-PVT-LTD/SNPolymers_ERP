@@ -426,7 +426,7 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
     expect(hoHist.body.rows[0].work_date).toBe(dJan15);
   });
 
-  test('blocks saves on non-Running project, mixed invalid batch, active break, and reopened estimate while keeping history readable', async () => {
+  test('blocks non-Running, invalid batches and active breaks, but retains approved scope on reopen', async () => {
     const nonRunRes = await requestAppJson('PUT', '/api/v1/auth/daily-progress/subcontractor/entry', {
       cookie: `accessToken=${je2.cookies.accessToken}`,
       body: {
@@ -494,7 +494,7 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
 
     await supabase.from('work_order_activity_breaks').update({ status: 'Ended' }).eq('id', brk.id);
 
-    // Reopen Cost Estimate -> ESTIMATE_REOPENED & SDW08, history still readable
+    // Reopen Cost Estimate -> retained approved scope, history still readable
     await supabase
       .from('project_cost_estimates')
       .update({ estimate_status: 'Estimate Reopened' })
@@ -506,8 +506,7 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
       { cookie: `accessToken=${je2.cookies.accessToken}` }
     );
     expect(reopenedGet.statusCode).toBe(200);
-    expect(reopenedGet.body.entry.can_write).toBe(false);
-    expect(reopenedGet.body.entry.unavailable_reason).toBe('ESTIMATE_REOPENED');
+    expect(reopenedGet.body.entry).toMatchObject({ can_write: true, using_retained_scope: true, unavailable_reason: null });
 
     const reopenedPut = await requestAppJson('PUT', '/api/v1/auth/daily-progress/subcontractor/entry', {
       cookie: `accessToken=${je2.cookies.accessToken}`,
@@ -516,11 +515,11 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
         work_date: dJan15,
         expected_cost_estimate_id: costEstimateId,
         expected_cost_estimate_revision: 4,
-        entries: [{ subcontractor_id: contractorBId, subcontract_work_id: workMainId, completed_qty: '50', expected_row_version: null }]
+        entries: [{ subcontractor_id: contractorAId, subcontract_work_id: workMainId, completed_qty: '26', expected_row_version: 1 }]
       }
     });
-    expect(reopenedPut.statusCode).toBe(409);
-    expect(reopenedPut.body.code).toBe('SDW08');
+    expect(reopenedPut.statusCode).toBe(200);
+    expect(reopenedPut.body.saved_rows[0]).toMatchObject({ completed_qty: '26.0000', last_saved_cost_estimate_revision: 4 });
 
     const histStillReadable = await requestAppJson(
       'GET',
@@ -529,6 +528,35 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
     );
     expect(histStillReadable.statusCode).toBe(200);
     expect(histStillReadable.body.pagination.total).toBe(4);
+  });
+
+  test('does not authorize quantities on a reopened legacy estimate without a retained baseline', async () => {
+    const client = await createPgClient(process.env.SUPABASE_TEST_DB_URI);
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows: [estimate] } = await client.query(
+        `INSERT INTO public.project_cost_estimates
+          (work_order_no, estimate_no, area_code, estimate_revision, zonal_office_no,
+           estimate_status, created_by, last_modified_by)
+         VALUES ($1, $2, 'Z1', 1, 'ZO-1', 'Estimate Reopened', $3, $3)
+         RETURNING estimate_id`,
+        [woZeroJeZone, 'EST-SDW-LEGACY-' + suffix, ho1.mobile.canonical]
+      );
+      const { rows: [{ scope }] } = await client.query(
+        'SELECT public.get_subcontract_daily_entry_scope($1, $2) AS scope', [woZeroJeZone, dJan15]
+      );
+      expect(scope).toMatchObject({ can_write_scope: false, using_retained_scope: false,
+        unavailable_reason: 'ESTIMATE_REOPENED', cost_estimate: null, rows: [] });
+      const { rows: [{ allowed }] } = await client.query(
+        "SELECT has_table_privilege('service_role', 'public.subcontract_daily_approved_scope', 'INSERT') AS allowed"
+      );
+      expect(allowed).toBe(false);
+      expect(estimate.estimate_id).toBeTruthy();
+    } finally {
+      await client.query('ROLLBACK');
+      await client.end();
+    }
   });
 
   test('overflowing history page returns 422', async () => {
@@ -679,8 +707,9 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
     const baseLine = subcontract.project_subcontract_estimate_lines.find((line) => line.subcontractor_id === cappedContractor);
     const cost = (await ok('POST', 'estimates', je2, { work_order_no: workOrder, zonal_office_no: 'ZO-1' }, 201)).estimate;
     const costPath = `estimates/${cost.estimate_id}`;
-    const approveCost = async () => {
+    const approveCost = async (checkPending) => {
       await ok('POST', `${costPath}/submit`, je2);
+      if (checkPending) await checkPending();
       const { data: items, error } = await supabase.from('project_cost_estimate_items')
         .select('item_id, qty').eq('estimate_id', cost.estimate_id);
       expect(error).toBeNull();
@@ -690,11 +719,13 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
         await ok('PATCH', `${costPath}/review`, reviewer);
         await ok('POST', `${costPath}/row-approvals`, reviewer, { approvals });
         await ok('POST', `${costPath}/submit-review`, reviewer);
+        if (checkPending && reviewer === zo1) await checkPending();
       }
     };
-    const reviseCost = async () => {
+    const reviseCost = async (checkPending) => {
       await ok('POST', `${costPath}/reopen`, zo1);
-      await approveCost();
+      if (checkPending) await checkPending();
+      await approveCost(checkPending);
     };
     const dailyPath = 'daily-progress/subcontractor/entry';
     const getEntry = async (work_date = earlier) => (await ok('GET', `${dailyPath}?${new URLSearchParams({
@@ -747,8 +778,16 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
     await approveSubcontract('SUBMIT_REOPENED');
     expect(cappedRow(await getEntry()).maximum_on_date_qty).toBe('31.0000');
     const addition = subcontract.project_subcontract_estimate_lines.find((line) => line.entry_kind === 'ADDITION');
-    await reviseCost();
+    const checkPendingAddition = async () => {
+      const pending = await getEntry();
+      expect(pending).toMatchObject({ can_write: true, using_retained_scope: true });
+      expect(cappedRow(pending)).toMatchObject({ approved_qty: '36.0000', maximum_on_date_qty: '31.0000' });
+      expect((await save(pending, [quantity('32', 1)])).body.code).toBe('SDW14');
+      expect((await save(pending, [quantity('31', 1)])).statusCode).toBe(200);
+    };
+    await reviseCost(checkPendingAddition);
     const enlarged = await getEntry();
+    expect(enlarged.using_retained_scope).toBe(false);
     expect(cappedRow(enlarged)).toMatchObject({ approved_qty: '50.0000', maximum_on_date_qty: '45.0000' });
     expect(enlarged.rows.find((item) => item.subcontractor_id === otherContractor).approved_qty).toBe('100.0000');
     expect((await save(enlarged, [quantity('35', 1)])).statusCode).toBe(200);
@@ -756,7 +795,11 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
     await workflow('REOPEN', zo1);
     await author([contribution(-14, 'ADJUSTMENT', cappedContractor, addition.line_id)]);
     await approveSubcontract('SUBMIT_REOPENED');
-    await reviseCost();
+    await reviseCost(async () => {
+      const pending = await getEntry();
+      expect(pending.using_retained_scope).toBe(true);
+      expect(cappedRow(pending)).toMatchObject({ approved_qty: '50.0000', on_date_qty: '35.0000' });
+    });
     const reduced = await getEntry();
     expect(cappedRow(reduced)).toMatchObject({ approved_qty: '36.0000', on_date_qty: '35.0000', is_over_scope_all_dates: true });
     expect((await save(reduced, [quantity('36', 2)])).body.code).toBe('SDW14');
@@ -845,11 +888,17 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
     }
 
     try {
-      const dates = [-43, -42, -41, -40].map(istDateOffset);
+      const dates = [-43, -42, -41, -40, -39, -38].map(istDateOffset);
       await commitInOrder(revision, save(dates[0]), 'SDW10');
       await lockOwner.query('UPDATE public.project_cost_estimates SET estimate_revision = 4 WHERE estimate_id = $1', [costEstimateId]);
       await commitInOrder(save(dates[1]), revision);
       await lockOwner.query('UPDATE public.project_cost_estimates SET estimate_revision = 4 WHERE estimate_id = $1', [costEstimateId]);
+
+      const reopen = ["UPDATE public.project_cost_estimates SET estimate_status = 'Estimate Reopened' WHERE estimate_id = $1", [costEstimateId]];
+      await commitInOrder(reopen, save(dates[4]));
+      await lockOwner.query("UPDATE public.project_cost_estimates SET estimate_status = 'Final Approved' WHERE estimate_id = $1", [costEstimateId]);
+      await commitInOrder(save(dates[5]), reopen);
+      await lockOwner.query("UPDATE public.project_cost_estimates SET estimate_status = 'Final Approved' WHERE estimate_id = $1", [costEstimateId]);
 
       await commitInOrder(transfer, save(dates[2]), 'SDW06');
       await lockOwner.query(
@@ -870,7 +919,7 @@ describe('Regression — Subcontractor Daily Work Entry API & DB Integration', (
          ORDER BY entry.work_date`,
         [woMain, dates]
       );
-      expect(rows).toEqual([dates[1], dates[3]].map((work_date) => ({
+      expect(rows).toEqual([dates[1], dates[3], dates[4], dates[5]].map((work_date) => ({
         work_date, completed_qty: '1.0000', row_version: 1, audit_events: 1
       })));
     } finally {
