@@ -198,7 +198,6 @@ const MaterialMaster = () => {
     setErrorMsg('');
     try {
       const params = {
-        page: 1,
         limit: 1000,
         search: searchQuery,
         main_head: mainHeadFilter,
@@ -207,9 +206,17 @@ const MaterialMaster = () => {
         sortBy,
         sortOrder
       };
-      const res = await getMaterials(params);
-      const itemsToExport = res.data?.materials || [];
-      exportMaterialsToExcel(itemsToExport);
+      const itemsToExport = [];
+      let page = 1;
+      let totalPages;
+      do {
+        const res = await getMaterials({ ...params, page });
+        itemsToExport.push(...res.data.materials);
+        totalPages = res.data.pagination.totalPages;
+        page += 1;
+      } while (page <= totalPages);
+
+      await exportMaterialsToExcel(itemsToExport);
     } catch (err) {
       console.error('Failed to export materials:', err);
       setErrorMsg('Failed to export materials. Please try again.');

@@ -49,6 +49,8 @@ async function getMaterials(req, res) {
     const sortBy = req.query.sortBy || 'Material_Details';
     const sortOrder = req.query.sortOrder || 'asc';
     query = query.order(sortBy, { ascending: sortOrder === 'asc' });
+    // A unique tie-breaker keeps equal sort values stable across pages.
+    if (sortBy !== 'id') query = query.order('id', { ascending: true });
 
     // Range for pagination
     query = query.range(offset, offset + limit - 1);
