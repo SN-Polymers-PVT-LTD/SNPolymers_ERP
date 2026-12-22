@@ -73,13 +73,21 @@ async function getMasterDataCatalog(req, res) {
       version = Date.now();
     }
 
-    // 2. Fetch Active Materials
-    const { data: materials, error: matErr } = await supabase
-      .from('material_master')
-      .select('id, Material_Main_Head, Material_Sub_Head, Material_Details, M_Unit')
-      .eq('is_active', true);
-    
-    if (matErr) throw matErr;
+    // 2. Fetch every active material in stable batches within the API row limit.
+    const materials = [];
+    const pageSize = 1000;
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase
+        .from('material_master')
+        .select('id, Material_Main_Head, Material_Sub_Head, Material_Details, M_Unit')
+        .eq('is_active', true)
+        .order('id', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+
+      if (error) throw error;
+      materials.push(...data);
+      if (data.length < pageSize) break;
+    }
 
     // 3. Fetch Active Purchase Sources
     const { data: purchaseSources, error: purErr } = await supabase
