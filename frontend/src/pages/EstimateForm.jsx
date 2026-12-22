@@ -104,17 +104,18 @@ const EstimateForm = () => {
       // Create promises for parallel execution
       const catalogPromise = (async () => {
         const verRes = await authApi.get('/master-data/version');
-        const backendVersion = verRes.data?.version;
+        // Version the cache format so previously truncated catalogs are refreshed.
+        const backendVersion = Number.isFinite(verRes.data?.version) ? `v2:${verRes.data.version}` : null;
         const cachedVersion = localStorage.getItem('catalog_version');
         const cachedCatalogStr = localStorage.getItem('catalog_data');
 
         let catalog;
-        if (cachedVersion && cachedCatalogStr && Number(cachedVersion) === Number(backendVersion)) {
+        if (backendVersion && cachedCatalogStr && cachedVersion === backendVersion) {
           catalog = JSON.parse(cachedCatalogStr);
         } else {
           const catRes = await authApi.get('/master-data/catalog');
           catalog = catRes.data;
-          localStorage.setItem('catalog_version', String(backendVersion));
+          localStorage.setItem('catalog_version', backendVersion || '');
           localStorage.setItem('catalog_data', JSON.stringify(catalog));
         }
         return catalog;
